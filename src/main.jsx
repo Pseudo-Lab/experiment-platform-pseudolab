@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowUpRight, ArrowRight, Menu, X, Code2, BookOpen, Compass, Sun, Moon, Boxes, Database, FlaskConical, Cable, NotebookPen, Star } from 'lucide-react';
+import { ArrowUpRight, ArrowRight, Menu, X, Code2, BookOpen, Compass, Sun, Moon, Boxes, Database, FlaskConical, Cable, NotebookPen, Star, Mail } from 'lucide-react';
 import { Button } from './components/ui/button';
 import ExperimentPreview from './ExperimentPreview';
 import { NewsletterDialog } from './NewsletterDialog';
@@ -258,9 +258,10 @@ const copy = {
 function App() {
   const [lang, setLang] = useState('ko');
   const [menu, setMenu] = useState(false);
-  const [newsletterOpen, setNewsletterOpen] = useState(false);
+  const [newsletterOpen, setNewsletterOpen] = useState(() => new URLSearchParams(window.location.search).get('subscribe') === '1');
   const menuToggle = useRef(null);
   const newsletterTrigger = useRef(null);
+  const newsletterReturnFocus = useRef(null);
   useEffect(() => {
     if (!menu) return;
     const closeOnEscape = event => {
@@ -274,6 +275,17 @@ function App() {
   }, [menu]);
   const cancelScroll = useRef(() => {});
   useEffect(() => () => cancelScroll.current(), []);
+
+  function openNewsletter(event) {
+    if (event.currentTarget instanceof HTMLAnchorElement &&
+      (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return;
+    event.preventDefault();
+    cancelScroll.current();
+    const fromMobileMenu = menu && event.currentTarget.closest('nav') && menuToggle.current?.getClientRects().length;
+    newsletterReturnFocus.current = fromMobileMenu ? menuToggle.current : event.currentTarget;
+    setMenu(false);
+    setNewsletterOpen(true);
+  }
 
   function navigateToSection(event) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -351,7 +363,7 @@ function App() {
     <header><div className="nav wrap">
       <a href="#" className="brand" aria-label={lang === 'ko' ? '데이터 이니셔티브 홈' : 'Data Initiative home'}><span className="brand-text"><b className="wordmark">Data <span className="wordmark-lab">Initiative</span></b></span></a>
       <nav id="team-navigation" aria-label={lang === 'ko' ? '주 메뉴' : 'Main navigation'} className={menu ? 'is-open' : ''}>
-        {ids.map((id, i) => <a key={id} href={'#' + id} onClick={navigateToSection}>{t.nav[i]}</a>)}
+        {ids.map((id, i) => <a key={id} href={id === 'subscribe' ? '?subscribe=1' : '#' + id} aria-haspopup={id === 'subscribe' ? 'dialog' : undefined} onClick={id === 'subscribe' ? openNewsletter : navigateToSection}>{t.nav[i]}</a>)}
       </nav>
       <div className="nav-actions">
         <Button variant="ghost" size="icon" className="theme-toggle" aria-label={theme === 'dark' ? t.lightMode : t.darkMode} title={theme === 'dark' ? t.lightMode : t.darkMode} onClick={() => setThemePreference(theme === 'dark' ? 'light' : 'dark')}>
@@ -398,19 +410,16 @@ function App() {
         <div className="resource-grid">{t.resources.map(([title, label, text, action, key], i) => { const Icon = [Compass, Code2, BookOpen][i]; return <article key={key}><div className="resource-top"><Icon size={24}/><span>{label}</span></div><h3>{key === 'service' ? <img className="service-logo" src={import.meta.env.BASE_URL + 'brand/iterglow-logo' + (theme === 'dark' ? '-dark' : '') + '.svg'} alt={title}/> : title}</h3><p>{text}</p><a className="text-link" href={urls[key]} target="_blank" rel="noreferrer">{action}<ArrowUpRight size={17}/></a>{key === 'service' && <a className="text-link sdk-guide-link" href={urls.guide} target="_blank" rel="noreferrer">{t.guide}<ArrowUpRight size={15}/></a>}</article>; })}</div>
       </div></section>
       <section id="subscribe" tabIndex={-1} className="stay wrap"><div className="stay-decor" aria-hidden="true">✳</div><div><h2>{t.stayTitle[0]}<br/>{t.stayTitle[1]}</h2><p>{t.stayText}</p></div>
-        <div className="stay-action"><Button ref={newsletterTrigger} size="lg" className="newsletter-open" onClick={() => {
-          cancelScroll.current();
-          setMenu(false);
-          setNewsletterOpen(true);
-        }}>{t.stayCta}<ArrowRight size={17} aria-hidden="true" /></Button>
+        <div className="stay-action"><Button size="lg" className="newsletter-open" aria-haspopup="dialog" onClick={openNewsletter}>{t.stayCta}<ArrowRight size={17} aria-hidden="true" /></Button>
           <small>{t.stayNote}<a className="newsletter-contact" href={urls.linkedin} target="_blank" rel="noopener noreferrer" title={t.stayContactHint} aria-describedby="newsletter-contact-hint">{t.stayContact}<ArrowUpRight size={14} aria-hidden="true" /></a><span id="newsletter-contact-hint" className="sr-only">{t.stayContactHint}</span></small></div>
       </section>
     </main>
-    <footer className="wrap"><div><a className="footer-brand" href="#"><b className="wordmark">Data <span className="wordmark-lab">Initiative</span></b></a><p>{t.footer}</p></div><div className="footer-right"><div><a href={urls.service} target="_blank" rel="noreferrer">Iterglow ↗</a><a href={urls.repo} target="_blank" rel="noreferrer">GitHub ↗</a><a href={urls.blog} target="_blank" rel="noreferrer">{lang === 'ko' ? '팀 블로그' : 'Team Blog'} ↗</a><a href={urls.org} target="_blank" rel="noreferrer">{t.org} ↗</a></div><small>{t.footerNote}</small></div></footer>
+    <footer className="wrap newsletter-footer"><div><a className="footer-brand" href="#"><b className="wordmark">Data <span className="wordmark-lab">Initiative</span></b></a><p>{t.footer}</p></div><div className="footer-right"><div><a href={urls.service} target="_blank" rel="noreferrer">Iterglow ↗</a><a href={urls.repo} target="_blank" rel="noreferrer">GitHub ↗</a><a href={urls.blog} target="_blank" rel="noreferrer">{lang === 'ko' ? '팀 블로그' : 'Team Blog'} ↗</a><a href={urls.org} target="_blank" rel="noreferrer">{t.org} ↗</a></div><small>{t.footerNote}</small></div></footer>
+    <Button ref={newsletterTrigger} hidden={newsletterOpen || menu} className="newsletter-floating" aria-haspopup="dialog" onClick={openNewsletter}><Mail size={17} aria-hidden="true"/>{t.stayCta}</Button>
     <NewsletterDialog
       lang={lang}
       open={newsletterOpen}
-      returnFocusRef={newsletterTrigger}
+      returnFocusRef={newsletterReturnFocus.current ? newsletterReturnFocus : newsletterTrigger}
       onClose={() => setNewsletterOpen(false)}
     />
   </>;

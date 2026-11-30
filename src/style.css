@@ -355,6 +355,9 @@ html[data-theme="dark"],
   .assignment-demo *, .assignment-demo *::before, .assignment-demo *::after { transition: none !important; animation: none !important; }
 }
 /* Newsletter preview: reuse the team's surface and typography tokens. */
+.newsletter-floating { position: fixed; z-index: 20; right: calc(20px + env(safe-area-inset-right, 0px)); bottom: calc(20px + env(safe-area-inset-bottom, 0px)); min-height: 48px; padding-inline: 16px; gap: 8px; font-size: 14px; box-shadow: 0 4px 12px #18213924; }
+.newsletter-floating[hidden] { display: none; }
+.newsletter-footer { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
 .newsletter-open { min-width: 160px; min-height: 48px; font-size: 15px; }
 .stay-action .newsletter-contact { display: flex; align-items: center; justify-content: center; gap: 4px; height: auto; min-height: 0; margin-top: 5px; padding: 0; font-size: inherit; text-decoration: underline; text-underline-offset: 4px; }
 .newsletter-contact svg { flex-shrink: 0; }
@@ -375,7 +378,7 @@ html[data-theme="dark"],
 .newsletter-dialog::backdrop { background: rgb(12 17 32 / 48%); }
 [data-theme="dark"] .newsletter-dialog { background: #20283b; }
 [data-theme="dark"] .newsletter-dialog::backdrop { background: rgb(4 7 15 / 68%); }
-.stay .newsletter-open:focus-visible, .newsletter-dialog button:focus-visible { outline: 3px solid var(--purple); outline-offset: 3px; }
+.newsletter-floating:focus-visible, .stay .newsletter-open:focus-visible, .newsletter-dialog button:focus-visible { outline: 3px solid var(--purple); outline-offset: 3px; }
 .newsletter-close { position: absolute; top: 12px; right: 12px; min-width: 44px; min-height: 44px; color: var(--muted); }
 .newsletter-dialog h2 { padding-right: 24px; font-size: 26px; letter-spacing: -.03em; line-height: 1.45; }
 .newsletter-email-label { display: block; margin-top: 24px; margin-bottom: 8px; font-size: 14px; font-weight: 600; }

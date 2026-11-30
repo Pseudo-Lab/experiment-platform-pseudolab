@@ -116,7 +116,7 @@ export function NewsletterDialog({
       return;
     }
     if (!dialog.open) {
-      const opener = document.activeElement;
+      const opener = returnFocusRef?.current || document.activeElement;
       const hasExplicitOpener =
         opener instanceof HTMLElement && opener !== document.body && opener !== document.documentElement;
       openerRef.current = hasExplicitOpener ? opener : null;
