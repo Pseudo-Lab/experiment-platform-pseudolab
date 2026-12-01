@@ -48,9 +48,9 @@ def test_shared_feedback_members_and_admin_status(actors):
     for method in ['patch', 'delete']:
         kwargs = {'json': {'status': 'resolved'}} if method == 'patch' else {}
         assert getattr(actors, method)(BASE+'/'+report['id'], headers={'test-actor':'alice'}, **kwargs).status_code == 403
-    changed = actors.patch(BASE+'/'+report['id'], headers={'test-actor':'admin'}, json={'status':'in_progress'})
+    changed = actors.patch('/api/v1/admin/bug-reports'+'/'+report['id'], headers={'test-actor':'admin'}, json={'status':'in_progress'})
     assert changed.json()['status'] == 'in_progress'
-    assert actors.patch(BASE+'/'+report['id'], headers={'test-actor':'admin'}, json={'status':'invalid'}).status_code == 422
+    assert actors.patch('/api/v1/admin/bug-reports'+'/'+report['id'], headers={'test-actor':'admin'}, json={'status':'invalid'}).status_code == 422
 
 
 def test_suggestion_works_with_production_category_constraint(actors, mock_d1):
@@ -67,7 +67,8 @@ def test_legacy_private_reports_not_shared(actors, mock_d1):
     assert actors.get(BASE+'/', headers={'test-actor':'alice'}).json() == []
     assert actors.get(BASE+'/legacy', headers={'test-actor':'alice'}).status_code == 404
     assert actors.post(BASE+'/legacy/comments', headers={'test-actor':'alice'}, json={'content':'x'}).status_code == 404
-    assert actors.get(BASE+'/legacy', headers={'test-actor':'admin'}).status_code == 200
+    assert actors.get(BASE+'/legacy', headers={'test-actor':'admin'}).status_code == 404
+    assert actors.get('/api/v1/admin/bug-reports/legacy', headers={'test-actor':'admin'}).status_code == 200
     assert mock_d1.execute("SELECT shared FROM bug_reports WHERE id='legacy'").fetchone()[0] == 0
 
 
@@ -156,10 +157,41 @@ def test_migration_preserves_legacy_and_atomic_attachment_claim():
     conn.close()
 
 
-@pytest.mark.parametrize('actor,expected', [('alice', 'minor'), ('admin', 'critical')])
+@pytest.mark.parametrize('actor,expected', [('alice', 'minor'), ('admin', 'minor')])
 def test_create_severity_is_controlled_by_server_role(actors, mock_d1, actor, expected):
     response = create(actors, actor=actor, severity='critical')
     assert response.status_code == 201
     assert response.json()['severity'] == expected
     stored = mock_d1.execute('SELECT severity FROM bug_reports WHERE id = ?', [response.json()['id']]).fetchone()
     assert stored[0] == expected
+
+
+def test_operations_private_attachment_urls_and_safety(actors, mock_d1):
+    items = json.dumps([{'name': 'Legacy file', 'key': 'legacy-file', 'type': 'text/html'}])
+    mock_d1.execute("INSERT INTO bug_reports (id,title,category,status,attachments,created_at,updated_at) VALUES ('private','Private','other','reported',?,datetime('now'),datetime('now'))", [items])
+    mock_d1.commit()
+    base = '/api/v1/admin/bug-reports'
+    headers = {'test-actor': 'admin'}
+    expected = base + '/private/legacy-attachments/0'
+    for response in [actors.get(base + '/private', headers=headers), actors.patch(base + '/private', headers=headers, json={'status': 'resolved'}), actors.post(base + '/private/comments', headers=headers, json={'content': 'Review'})]:
+        assert response.status_code == 200, response.text
+        assert response.json()['attachments'][0]['url'] == expected
+    assert actors.get(base + '/', headers=headers, follow_redirects=False).status_code == 200
+    asset = actors.get(expected, headers=headers)
+    assert asset.status_code == 200 and asset.headers['content-type'] == 'application/octet-stream'
+    assert asset.headers['x-content-type-options'] == 'nosniff'
+    assert 'attachment' in asset.headers['content-disposition']
+    assert asset.headers['cache-control'] == 'no-store'
+    assert actors.get(expected, headers={'test-actor': 'alice'}).status_code == 403
+    assert actors.get('/api/v1/bug-reports/private/legacy-attachments/0', headers=headers).status_code == 403
+    assert actors.get(base + '/attachments/evil.svg', headers=headers).status_code == 422
+    assert actors.post(base + '/upload', headers=headers).status_code == 405
+    mock_d1.execute("INSERT INTO bug_report_uploads (key,owner_id,name,content_type,created_at) VALUES ('bug-reports/abc.png','alice','Unclaimed','image/png',datetime('now'))")
+    mock_d1.commit()
+    assert actors.get(base + '/attachments/abc.png', headers=headers).status_code == 404
+
+
+def test_normal_google_operator_comments_as_member(actors):
+    report = create(actors).json()
+    r = actors.post(BASE + '/' + report['id'] + '/comments', headers={'test-actor': 'admin'}, json={'content': 'Member action'})
+    assert r.json()['comments'][0]['author'] == 'Member'

@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../../../components/ui/button';
 import { Textarea } from '../../../components/ui/textarea';
 import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
 import { Badge } from '../../../components/ui/badge';
-import { bugReportApi, type BugReport, type BugStatus, type BugSeverity } from '../../../services/api';
+import { bugReportApi, adminFeedbackApi, type BugReport, type BugStatus, type BugSeverity } from '../../../services/api';
 
 const words = {
   ko: { back: '목록으로', loading: '불러오는 중…', error: '처리하지 못했습니다. 다시 시도해 주세요.', retry: '다시 시도',
@@ -19,41 +19,45 @@ const words = {
     member: 'Member', admin: 'Administrator', noContent: 'No details provided.', severity: 'Severity', minor: 'Minor', major: 'Major', critical: 'Critical', remove: 'Delete', confirmRemove: 'Delete this feedback and its comments?'  },
 };
 
-export const BugReportDetail: React.FC<{ lang: 'ko' | 'en'; isAdmin?: boolean }> = ({ lang, isAdmin = false }) => {
+export const BugReportDetail: React.FC<{ lang: 'ko' | 'en'; isAdmin?: boolean; operations?: boolean }> = ({ lang, isAdmin = false, operations = false }) => {
   const { id } = useParams<{id: string}>();
   const t = words[lang];
+  const api = operations ? adminFeedbackApi : bugReportApi;
+  const backPath = operations ? '/admin?view=feedback' : '/bug-report';
   const navigate = useNavigate();
   const [report, setReport] = useState<BugReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
+  const loadVersion = useRef(0);
   const load = async () => {
+    const version = ++loadVersion.current;
     if (!id) return;
     setLoading(true); setError(false); setReport(null);
-    try { setReport(await bugReportApi.get(id)); }
-    catch { setError(true); }
-    finally { setLoading(false); }
+    try { const loaded = await api.get(id); if (version === loadVersion.current) setReport(loaded); }
+    catch { if (version === loadVersion.current) setError(true); }
+    finally { if (version === loadVersion.current) setLoading(false); }
   };
-  useEffect(() => { void load(); }, [id]);
+  useEffect(() => { void load(); return () => { loadVersion.current += 1; }; }, [id, operations]);
   const changeStatus = async (status: BugStatus) => {
     if (!id || busy || !isAdmin) return;
     setBusy(true); setError(false);
-    try { setReport(await bugReportApi.update(id, {status})); }
+    try { setReport(await api.update(id, {status})); }
     catch { setError(true); }
     finally { setBusy(false); }
   };
   const changeSeverity = async (severity: BugSeverity) => {
     if (!id || busy || !isAdmin) return;
     setBusy(true); setError(false);
-    try { setReport(await bugReportApi.update(id, {severity})); }
+    try { setReport(await api.update(id, {severity})); }
     catch { setError(true); }
     finally { setBusy(false); }
   };
   const remove = async () => {
     if (!id || busy || !isAdmin || !window.confirm(t.confirmRemove)) return;
     setBusy(true); setError(false);
-    try { await bugReportApi.delete(id); navigate('/bug-report'); }
+    try { await api.delete(id); navigate(backPath); }
     catch { setError(true); }
     finally { setBusy(false); }
   };
@@ -61,12 +65,12 @@ export const BugReportDetail: React.FC<{ lang: 'ko' | 'en'; isAdmin?: boolean }>
     event.preventDefault();
     if (!id || busy || !comment.trim()) return;
     setBusy(true); setError(false);
-    try { setReport(await bugReportApi.addComment(id, comment.trim())); setComment(''); }
+    try { setReport(await api.addComment(id, comment.trim())); setComment(''); }
     catch { setError(true); }
     finally { setBusy(false); }
   };
   return <section className="max-w-3xl mx-auto space-y-6">
-    <Link to="/bug-report" className="text-sm underline underline-offset-4">← {t.back}</Link>
+    <Link to={backPath} className="text-sm underline underline-offset-4">← {t.back}</Link>
     {loading && <p role="status">{t.loading}</p>}
     {error && <div role="alert" className="text-destructive space-y-2"><p>{t.error}</p>
       {!report && <Button variant="outline" onClick={() => void load()}>{t.retry}</Button>}</div>}
@@ -90,7 +94,8 @@ export const BugReportDetail: React.FC<{ lang: 'ko' | 'en'; isAdmin?: boolean }>
       {report.attachments.length > 0 && <Card><CardHeader><CardTitle className="text-base">{t.images}</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">{report.attachments.map(attachment =>
           <a key={attachment.key} href={attachment.url} target="_blank" rel="noopener noreferrer" className="rounded border p-2 break-all text-sm">
-            <img src={attachment.url} alt={attachment.name} className="max-h-64 w-full object-contain" />{attachment.name}
+            {attachment.url && !attachment.url.includes('/legacy-attachments/') && <img src={attachment.url} alt={attachment.name} className="max-h-64 w-full object-contain" />}
+            {attachment.name}
           </a>)}</CardContent></Card>}
       <Card><CardHeader><CardTitle className="text-base">{t.comments} ({report.comments.length})</CardTitle></CardHeader>
         <CardContent className="space-y-5">

@@ -27,7 +27,7 @@ export function LoginPage({ lang, setLang }: LoginPageProps) {
   const requestedPath = safeReturnPath((location.state as { from?: unknown } | null)?.from)
     || safeReturnPath(searchParams.get('return_to'))
     || safeReturnPath(oauthReturnPath);
-  const nextPath = requestedPath || (user?.is_admin === false ? '/projects' : '/experiments');
+  const nextPath = requestedPath || (user?.is_admin === true && !user.account_id ? '/admin' : '/projects');
   useEffect(() => {
     if (state === 'authenticated') {
       try { sessionStorage.removeItem('oauthReturnPath'); } catch { /* Storage is optional. */ }

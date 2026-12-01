@@ -1,4 +1,5 @@
 import re
+from dataclasses import replace
 
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse
@@ -64,6 +65,15 @@ async def require_admin_session(request: Request, call_next):
         if get_session_user_from_request(request) is None:
             return JSONResponse(status_code=401, content={"detail": "Authentication required"},
                                 headers={"Cache-Control": "no-store"})
+    # Google administrators use ordinary project permissions outside the operations/auth APIs, including public SDK calls.
+    # Keep the accountless password recovery API compatible; it has no project membership.
+    admin_path = path == f"{settings.API_V1_STR}/admin" or path.startswith(f"{settings.API_V1_STR}/admin/")
+    if is_api and request.method != "OPTIONS" and request.state.auth_user:
+        if admin_path and not request.state.auth_user.is_admin:
+            return JSONResponse(status_code=403, content={"detail": "Administrator required"},
+                                headers={"Cache-Control": "no-store"})
+        if not admin_path and not auth_action and request.state.auth_user.account_id and request.state.auth_user.is_admin:
+            request.state.auth_user = replace(request.state.auth_user, is_admin=False)
     if is_api and not public and request.state.auth_user and not request.state.auth_user.is_admin:
         try:
             await authorize_member(request)

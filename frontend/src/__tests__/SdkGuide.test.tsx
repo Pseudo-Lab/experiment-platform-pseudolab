@@ -131,9 +131,9 @@ it.each(['ko', 'en'] as const)('uses the existing default destination after dire
   expect(JSON.parse(screen.getByTestId('location').textContent!).state).toBeNull();
   cleanup();
   sessionStorage.clear();
-  vi.mocked(authApi.me).mockResolvedValue({ authenticated: true, user: { username: 'google-admin', is_admin: true } });
+  vi.mocked(authApi.me).mockResolvedValue({ authenticated: true, user: { username: 'google-admin', account_id: 'google-admin-id', is_admin: true } });
   render(<MemoryRouter initialEntries={['/login?oauth=success']}><App /><LocationProbe /></MemoryRouter>);
-  await waitFor(() => expect(JSON.parse(screen.getByTestId('location').textContent!).pathname).toBe('/experiments'));
+  await waitFor(() => expect(JSON.parse(screen.getByTestId('location').textContent!).pathname).toBe('/projects'));
 });
 
 

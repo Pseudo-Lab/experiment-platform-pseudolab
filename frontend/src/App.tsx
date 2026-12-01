@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useState, useEffect, useLayoutEffect } from 'react';
-import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
 import { SdkGuidePage } from './features/docs/SdkGuidePage';
 import { MainLayout } from './layouts/MainLayout';
 import { AuthProvider, useAuth } from './features/auth/AuthContext';
@@ -11,14 +11,11 @@ import { Projects } from './features/dashboard/components/Projects';
 import { ProjectProvider } from './contexts/ProjectContext';
 import { Button } from './components/ui/button';
 
+const AdminConsole = lazy(() => import('./features/admin/AdminConsole').then(module => ({ default: module.AdminConsole })));
 const ExperimentDetail = lazy(() => import('./features/dashboard/components/ExperimentDetail').then(module => ({ default: module.ExperimentDetail })));
-const GitHubDashboard = lazy(() => import('./features/dashboard/components/GitHubDashboard').then(module => ({ default: module.GitHubDashboard })));
-const DiscordDashboard = lazy(() => import('./features/dashboard/components/DiscordDashboard').then(module => ({ default: module.DiscordDashboard })));
 const FeatureFlags = lazy(() => import('./features/dashboard/components/FeatureFlags').then(module => ({ default: module.FeatureFlags })));
-const ExampleApp = lazy(() => import('./features/example/ExampleApp').then(module => ({ default: module.ExampleApp })));
 const ProjectSettings = lazy(() => import('./features/dashboard/components/ProjectSettings').then(module => ({ default: module.ProjectSettings })));
 const ApiKeyPage = lazy(() => import('./features/dashboard/components/ApiKeyPage').then(module => ({ default: module.ApiKeyPage })));
-const Placements = lazy(() => import('./features/dashboard/components/Placements').then(module => ({ default: module.Placements })));
 const BugReportDetail = lazy(() => import('./features/dashboard/components/BugReportDetail').then(module => ({ default: module.BugReportDetail })));
 
 class RouteErrorBoundary extends React.Component<{ lang: 'ko' | 'en'; children: React.ReactNode }, { failed: boolean }> {
@@ -111,6 +108,27 @@ function AppShell() {
     );
   }
 
+  const isOperator = user?.is_admin === true;
+  if (location.pathname === '/admin' || location.pathname.startsWith('/admin/')) {
+    if (!isOperator) {
+      return <main className="min-h-screen space-y-4 p-8">
+        <h1 className="text-2xl font-bold">{lang === 'ko' ? '관리자만 접근할 수 있습니다.' : 'Administrator access required.'}</h1>
+        <Button asChild variant="outline"><Link to="/projects">{lang === 'ko' ? '플랫폼으로 돌아가기' : 'Back to platform'}</Link></Button>
+      </main>;
+    }
+    return <RouteErrorBoundary key={user?.account_id || user?.username} lang={lang}>
+      <Suspense fallback={<p role="status">{lang === 'ko' ? '운영 화면을 불러오는 중...' : 'Loading operations...'}</p>}>
+        <Routes><Route path="/admin/*" element={<AdminConsole
+          key={user?.account_id || user?.username}
+          lang={lang} setLang={setLang}
+          userLabel={user?.display_name || user?.email || user?.username}
+          onLogout={logout} hasAccount={!!user?.account_id}
+        />} /></Routes>
+      </Suspense>
+    </RouteErrorBoundary>;
+  }
+  if (isOperator && !user?.account_id) return <Navigate to="/admin" replace />;
+
   return (
     <ProjectProvider key={user?.account_id || user?.username}>
       <MainLayout
@@ -120,7 +138,8 @@ function AppShell() {
         userLabel={user?.display_name || user?.email || user?.username}
         userEmail={user?.email}
         accountId={user?.account_id}
-        isAdmin={user?.is_admin !== false}
+        isAdmin={false}
+        showAdminLink={isOperator}
         onLogout={logout}
       >
         <RouteErrorBoundary key={location.pathname} lang={lang}>
@@ -129,19 +148,19 @@ function AppShell() {
           <Route path="/login" element={<Navigate to="/experiments" replace />} />
           <Route path="/dashboard" element={<Navigate to="/experiments" replace />} />
           <Route path="/community" element={<Navigate to="/experiments" replace />} />
-          <Route path="/experiments" element={<Experiments lang={lang} isAdmin={user?.is_admin !== false} />} />
-          <Route path="/experiments/:id" element={<ExperimentDetail key={location.pathname} lang={lang} isAdmin={user?.is_admin !== false} />} />
+          <Route path="/experiments" element={<Experiments lang={lang} isAdmin={false} />} />
+          <Route path="/experiments/:id" element={<ExperimentDetail key={location.pathname} lang={lang} isAdmin={false} />} />
           <Route path="/metrics" element={<Navigate to="/metrics/github" replace />} />
-          <Route path="/metrics/github" element={user?.is_admin !== false ? <GitHubDashboard lang={lang} /> : <Navigate to="/projects" replace />} />
-          <Route path="/metrics/discord" element={user?.is_admin !== false ? <DiscordDashboard lang={lang} /> : <Navigate to="/projects" replace />} />
+          <Route path="/metrics/github" element={<Navigate to={isOperator ? "/admin" : "/projects"} replace />} />
+          <Route path="/metrics/discord" element={<Navigate to={isOperator ? "/admin" : "/projects"} replace />} />
           <Route path="/bug-report" element={<BugReport lang={lang} />} />
-          <Route path="/bug-report/:id" element={<BugReportDetail lang={lang} isAdmin={user?.is_admin === true} />} />
-          <Route path="/feature-flags" element={<FeatureFlags lang={lang} isAdmin={user?.is_admin !== false} />} />
-          <Route path="/placements" element={user?.is_admin !== false ? <Placements lang={lang} /> : <Navigate to="/projects" replace />} />
+          <Route path="/bug-report/:id" element={<BugReportDetail lang={lang} isAdmin={false} />} />
+          <Route path="/feature-flags" element={<FeatureFlags lang={lang} isAdmin={false} />} />
+          <Route path="/placements" element={<Navigate to={isOperator ? "/admin" : "/projects"} replace />} />
           <Route path="/projects" element={<Projects lang={lang} />} />
           <Route path="/project-settings" element={<ProjectSettings lang={lang} />} />
           <Route path="/api-key" element={<ApiKeyPage lang={lang} />} />
-          <Route path="/example/*" element={user?.is_admin !== false ? <ExampleApp lang={lang} /> : <Navigate to="/projects" replace />} />
+          <Route path="/example/*" element={<Navigate to={isOperator ? "/admin" : "/projects"} replace />} />
           <Route path="*" element={<Navigate to="/projects" replace />} />
         </Routes>
         </Suspense>

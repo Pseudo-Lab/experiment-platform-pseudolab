@@ -678,9 +678,9 @@ export interface BugReportCreate {
   attachment_keys: Attachment[];
 }
 
-export const bugReportApi = {
+function createFeedbackApi(baseUrl: string) { return {
   list: async (status?: BugStatus): Promise<BugReport[]> => {
-    const url = new URL(`${API_BASE_URL}/bug-reports/`, window.location.origin);
+    const url = new URL(`${baseUrl}/`, window.location.origin);
     if (status) url.searchParams.set('status', status);
     const response = await apiFetch(url.toString());
     if (!response.ok) throw new Error('Failed to fetch bug reports');
@@ -688,13 +688,13 @@ export const bugReportApi = {
   },
 
   get: async (id: string): Promise<BugReport> => {
-    const response = await apiFetch(`${API_BASE_URL}/bug-reports/${id}`);
+    const response = await apiFetch(`${baseUrl}/${id}`);
     if (!response.ok) throw new Error('Failed to fetch bug report');
     return response.json();
   },
 
   create: async (data: BugReportCreate): Promise<BugReport> => {
-    const response = await apiFetch(`${API_BASE_URL}/bug-reports/`, {
+    const response = await apiFetch(`${baseUrl}/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
@@ -704,7 +704,7 @@ export const bugReportApi = {
   },
 
   update: async (id: string, data: Partial<{ status: BugStatus; severity: BugSeverity; title: string; description: string }>): Promise<BugReport> => {
-    const response = await apiFetch(`${API_BASE_URL}/bug-reports/${id}`, {
+    const response = await apiFetch(`${baseUrl}/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
@@ -714,7 +714,7 @@ export const bugReportApi = {
   },
 
   addComment: async (id: string, content: string): Promise<BugReport> => {
-    const response = await apiFetch(`${API_BASE_URL}/bug-reports/${id}/comments`, {
+    const response = await apiFetch(`${baseUrl}/${id}/comments`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content }),
@@ -726,7 +726,7 @@ export const bugReportApi = {
   uploadAttachment: async (file: File): Promise<Attachment> => {
     const formData = new FormData();
     formData.append('file', file);
-    const response = await apiFetch(`${API_BASE_URL}/bug-reports/upload`, {
+    const response = await apiFetch(`${baseUrl}/upload`, {
       method: 'POST',
       body: formData,
     });
@@ -735,10 +735,30 @@ export const bugReportApi = {
   },
 
   delete: async (id: string): Promise<void> => {
-    const response = await apiFetch(`${API_BASE_URL}/bug-reports/${id}`, {
+    const response = await apiFetch(`${baseUrl}/${id}`, {
       method: 'DELETE',
     });
     if (!response.ok) throw new Error('Failed to delete bug report');
+  },
+}; }
+
+export const bugReportApi = createFeedbackApi(`${API_BASE_URL}/bug-reports`);
+const operationsFeedback = createFeedbackApi(`${API_BASE_URL}/admin/bug-reports`);
+export const adminFeedbackApi = {
+  list: operationsFeedback.list, get: operationsFeedback.get, update: operationsFeedback.update,
+  delete: operationsFeedback.delete, addComment: operationsFeedback.addComment,
+};
+
+export const adminApi = {
+  projects: async (): Promise<Project[]> => {
+    const response = await apiFetch(`${API_BASE_URL}/admin/projects`);
+    if (!response.ok) throw new Error("Could not load operations projects");
+    return response.json();
+  },
+  experiments: async (): Promise<Pick<Experiment, 'id' | 'name' | 'project_id' | 'product' | 'status' | 'created_at'>[]> => {
+    const response = await apiFetch(`${API_BASE_URL}/admin/experiments`);
+    if (!response.ok) throw new Error("Could not load operations experiments");
+    return response.json();
   },
 };
 

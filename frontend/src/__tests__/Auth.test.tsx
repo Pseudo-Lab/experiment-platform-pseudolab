@@ -205,7 +205,7 @@ it.each([true, false])('uses the same OAuth callback UI with is_admin=%s', async
     <Route path="/experiments" element={<span>Admin default</span>} />
     <Route path="/projects" element={<span>Member default</span>} />
   </Routes></AuthProvider></MemoryRouter>);
-  expect(await screen.findByText(isAdmin ? 'Admin default' : 'Member default')).toBeInTheDocument();
+  expect(await screen.findByText('Member default')).toBeInTheDocument();
 });
 
 it('keeps Google disabled on provider lookup failure without exposing password login', async () => {

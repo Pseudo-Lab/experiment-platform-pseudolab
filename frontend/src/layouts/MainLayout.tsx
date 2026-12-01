@@ -104,6 +104,7 @@ interface MainLayoutProps {
     accountId?: string | null;
     isAdmin?: boolean;
     onLogout?: () => void | Promise<void>;
+    showAdminLink?: boolean;
 }
 
 export const MainLayout: React.FC<MainLayoutProps> = ({
@@ -114,6 +115,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     userEmail,
     accountId,
     isAdmin = true,
+    showAdminLink = false,
     onLogout
 }) => {
     const [logoutFailed, setLogoutFailed] = useState(false);
@@ -376,6 +378,9 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                                     {!userEmail && accountId && <p className="mt-2 break-all text-xs text-muted-foreground">{accountCopy.id}: {accountId}</p>}
                                 </DropdownMenuLabel>
                                 <DropdownMenuSeparator />
+                                {showAdminLink && <DropdownMenuItem asChild>
+                                    <Link to="/admin">{lang === 'ko' ? '운영 관리' : 'Operations'}</Link>
+                                </DropdownMenuItem>}
                                 <DropdownMenuItem
                                     className="min-h-11 gap-2"
                                     disabled={loggingOut || !onLogout}
