@@ -681,7 +681,7 @@ def test_explicit_google_admin_scope_preserves_identity_and_owners(clients, monk
     assert a.get('/api/v1/segments/').status_code == 403
     r = a.get('/api/v1/admin/projects')
     assert r.status_code == 200 and {p['id'] for p in r.json()} == {'own', 'other', 'legacy'}
-    assert all('api_key' not in p for p in r.json())
+    assert all('api_key' not in p and 'access_role' not in p for p in r.json())
     assert len(a.get('/api/v1/admin/experiments').json()) == 3
     assert a.get('/api/v1/admin/experiments?status=running').json() == []
     assert a.post('/api/v1/admin/projects', json={'name': 'forbidden'}).status_code == 405
@@ -826,7 +826,7 @@ def test_google_operator_sdk_routes_keep_member_credential_boundary(clients, mon
     assert a.get('/api/v1/auth/me').json()['user']['is_admin'] is True
 
 
-@pytest.mark.parametrize('path,fragment', [('/admin/projects', 'FROM projects ORDER'), ('/admin/experiments', 'FROM experiments')])
+@pytest.mark.parametrize('path,fragment', [('/admin/projects', 'FROM projects p LEFT JOIN'), ('/admin/experiments', 'FROM experiments')])
 def test_operations_database_failure_is_not_empty_success(clients, monkeypatch, path, fragment):
     from app.db import d1
     from fastapi import HTTPException
@@ -841,3 +841,76 @@ def test_operations_database_failure_is_not_empty_success(clients, monkeypatch, 
     r = a.get('/api/v1' + path)
     assert r.status_code == 503
     assert r.headers['cache-control'] == 'no-store'
+
+
+def test_operations_owner_registrant_and_users_are_distinct_and_read_only(clients, monkeypatch, mock_d1):
+    a, b, password_admin = clients
+    project(a, 'ops-owned')
+    project(b, 'ops-other')
+    project(password_admin, 'ops-legacy')
+    mock_d1.execute("INSERT INTO platform_account VALUES ('no-profile','google-no-profile',1)")
+    mock_d1.execute("INSERT INTO projects(id,name,api_key) VALUES ('ops-no-profile','Unprofiled owner','synthetic-profile-key')")
+    mock_d1.execute("INSERT INTO project_owner(project_id,account_id) VALUES ('ops-no-profile','no-profile')")
+    mock_d1.execute("INSERT INTO platform_account_profile VALUES ('a','Same name','a@example.invalid',0)")
+    mock_d1.execute("INSERT INTO platform_account_profile VALUES ('b','Same name','b@example.invalid',0)")
+    mock_d1.execute("INSERT INTO project_member(project_id,account_id,role) VALUES ('ops-owned','b','editor')")
+    mock_d1.commit()
+    r = b.post('/api/v1/experiments/', json={'id': 'member-created', 'name': 'By editor', 'project_id': 'ops-owned', 'owner_id': 'a'})
+    assert r.status_code == 201 and r.json()['owner_id'] == 'b'
+    assert password_admin.post('/api/v1/experiments/', json={'id': 'legacy-created', 'name': 'Legacy', 'project_id': 'ops-legacy', 'owner_id': 'b@example.invalid'}).status_code == 201
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    projects = {p['id']: p for p in a.get('/api/v1/admin/projects').json()}
+    assert projects['ops-owned']['owner_email'] == 'a@example.invalid'
+    assert projects['ops-legacy']['owner_account_id'] is None
+    assert 'access_role' not in projects['ops-legacy']
+    assert projects['ops-no-profile']['owner_account_id'] == 'no-profile'
+    assert projects['ops-no-profile']['owner_email'] is None
+    experiments = {e['id']: e for e in a.get('/api/v1/admin/experiments').json()}
+    assert experiments['member-created']['registrant_email'] == 'b@example.invalid'
+    assert experiments['member-created']['registrant_account_id'] == 'b'
+    assert experiments['member-created']['registrant_source'] == 'account'
+    assert experiments['legacy-created']['registrant_source'] == 'legacy'
+    assert experiments['legacy-created']['registrant_account_id'] is None  # Never match a legacy string by email.
+    accounts = a.get('/api/v1/admin/accounts')
+    assert accounts.status_code == 200
+    users = {u['id']: u for u in accounts.json()}
+    assert set(users) == {'a', 'b', 'no-profile'}
+    assert users['a']['is_admin'] is True and users['b']['is_admin'] is False
+    assert users['a']['owned_projects'] == 1 and users['a']['shared_projects'] == 0
+    assert users['b']['owned_projects'] == 1 and users['b']['shared_projects'] == 1
+    assert users['no-profile']['display_name'] is None and users['no-profile']['email'] is None
+    assert all(set(u) == {'id','display_name','email','created_at','is_admin','owned_projects','shared_projects'} for u in users.values())
+    assert a.get('/api/v1/admin/accounts/b').json() == users['b']
+    memberships = a.get('/api/v1/admin/accounts/b/projects')
+    assert memberships.status_code == 200
+    assert {p['id']: p['access_role'] for p in memberships.json()} == {'ops-owned': 'editor', 'ops-other': 'owner'}
+    assert all('api_key' not in p for p in memberships.json())
+    assert a.post('/api/v1/admin/accounts').status_code == 405
+    assert a.get('/api/v1/admin/accounts/missing').status_code == 404
+    assert a.get('/api/v1/admin/accounts/missing/projects').status_code == 404
+    for method in ['post','patch','delete']:
+        assert getattr(a, method)('/api/v1/admin/accounts/b').status_code == 405
+    assert all(not any(k.startswith('registrant_') for k in e) for e in a.get('/api/v1/experiments/').json())
+    normal_project = a.get('/api/v1/projects/ops-owned').json()
+    assert not any(key.startswith('owner_') for key in normal_project)
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', None)
+    assert a.get('/api/v1/admin/accounts').status_code == 403
+
+
+@pytest.mark.parametrize('path', ['/admin/accounts', '/admin/accounts/a', '/admin/accounts/a/projects'])
+def test_operations_users_deny_members_anonymous_and_storage_failure(clients, monkeypatch, path):
+    from app.db import d1
+    from fastapi import HTTPException
+    a, b, _ = clients
+    assert b.get('/api/v1' + path).status_code == 403
+    assert TestClient(app, base_url='https://testserver').get('/api/v1' + path).status_code == 401
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    original = d1.security_query
+    async def unavailable(sql, params=None):
+        if 'FROM platform_account a LEFT JOIN platform_account_profile' in sql or 'FROM projects p JOIN project_access' in sql:
+            raise HTTPException(503, 'Security storage unavailable')
+        return await original(sql, params)
+    monkeypatch.setattr(d1, 'security_query', unavailable)
+    response = a.get('/api/v1' + path)
+    assert response.status_code == 503
+    assert response.headers['cache-control'] == 'no-store'

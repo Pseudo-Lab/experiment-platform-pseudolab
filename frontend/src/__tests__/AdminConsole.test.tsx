@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import App from '../App';
 import { AdminConsole } from '../features/admin/AdminConsole';
@@ -8,7 +8,7 @@ const auth = vi.hoisted(() => ({ user: { username: 'operator', account_id: 'oper
 vi.mock('../features/auth/AuthContext', () => ({ AuthProvider: ({ children }: any) => children, useAuth: () => ({ state: 'authenticated', user: auth.user, logout: auth.logout }) }));
 vi.mock('../services/api', async importOriginal => {
   const original = await importOriginal<typeof import('../services/api')>();
-  return { ...original, adminApi: { projects: vi.fn(), experiments: vi.fn() },
+  return { ...original, adminApi: { projects: vi.fn(), experiments: vi.fn(), accounts: vi.fn(), account: vi.fn(), accountProjects: vi.fn() },
     adminFeedbackApi: { list: vi.fn(), get: vi.fn(), update: vi.fn(), addComment: vi.fn(), delete: vi.fn() },
     bugReportApi: { ...original.bugReportApi, get: vi.fn(), update: vi.fn() },
     projectApi: { ...original.projectApi, list: vi.fn(), sdkStatus: vi.fn() } };
@@ -23,6 +23,8 @@ beforeEach(() => {
   localStorage.clear();
   auth.user = { username: 'operator', account_id: 'operator-id', is_admin: true }; auth.logout.mockResolvedValue(undefined);
   vi.mocked(adminApi.projects).mockResolvedValue([project]); vi.mocked(adminApi.experiments).mockResolvedValue([experiment]);
+  vi.mocked(adminApi.accounts).mockResolvedValue([]);
+  vi.mocked(adminApi.accountProjects).mockResolvedValue([]);
   vi.mocked(adminFeedbackApi.list).mockResolvedValue([report] as any); vi.mocked(adminFeedbackApi.get).mockResolvedValue(report as any);
   vi.mocked(projectApi.list).mockResolvedValue([]); vi.mocked(projectApi.sdkStatus).mockResolvedValue({ project_id: 'own', status: 'not_connected' });
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ status: 'connected' }) }));
@@ -88,4 +90,56 @@ it('shows legacy files as downloads instead of broken image previews', async () 
   vi.mocked(adminFeedbackApi.get).mockResolvedValue({ ...report, attachments: [{ key: 'legacy', name: 'Legacy file', url: '/api/v1/admin/bug-reports/feedback-id/legacy-attachments/0', type: 'text/html' }] } as any);
   show('/admin/bug-report/feedback-id'); const link = await screen.findByRole('link', { name: 'Legacy file' });
   expect(link).toHaveAttribute('href', '/api/v1/admin/bug-reports/feedback-id/legacy-attachments/0'); expect(screen.queryByRole('img', { name: 'Legacy file' })).not.toBeInTheDocument();
+});
+
+const account = { id: 'account-owner-internal', display_name: 'Project owner', email: 'owner@example.invalid', created_at: 1796083200, is_admin: false, owned_projects: 1, shared_projects: 1 };
+it.each(['ko', 'en'] as const)('shows distinct project owners and experiment registered accounts in %s', async lang => {
+  vi.mocked(adminApi.projects).mockResolvedValue([{ ...project, owner_account_id: account.id, owner_display_name: account.display_name, owner_email: account.email }]);
+  vi.mocked(adminApi.experiments).mockResolvedValue([{ ...experiment, registrant_account_id: 'editor-id', registrant_display_name: 'Registered editor', registrant_email: 'editor@example.invalid' }]);
+  show('/admin', lang); await screen.findByRole('link', { name: 'Registered editor' });
+  expect(screen.getByText('editor@example.invalid')).toBeInTheDocument(); expect(screen.queryByText('Project owner')).not.toBeInTheDocument();
+  expect(adminApi.accounts).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('link', { name: lang === 'ko' ? '프로젝트 (1)' : 'Projects (1)' }));
+  expect(screen.getByRole('link', { name: 'Project owner' })).toHaveAttribute('href', '/admin/accounts/account-owner-internal');
+  expect(screen.getByText('owner@example.invalid')).toBeInTheDocument(); expect(screen.queryByText(account.id)).not.toBeInTheDocument();
+});
+it('shows explicit legacy identity fallbacks without internal UUIDs', async () => {
+  show('/admin'); await screen.findByText('No linked account');
+  fireEvent.click(screen.getByRole('link', { name: 'Projects (1)' })); expect(screen.getByText('No owner assigned')).toBeInTheDocument();
+});
+it('loads users only on demand and opens read-only project memberships', async () => {
+  vi.mocked(adminApi.accounts).mockResolvedValue([account]); vi.mocked(adminApi.account).mockResolvedValue(account);
+  vi.mocked(adminApi.accountProjects).mockResolvedValue([{ ...project, access_role: 'editor' }]);
+  show(); await screen.findByText('Checkout experiment'); expect(adminApi.accounts).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('link', { name: 'Users' })); await screen.findByRole('link', { name: 'Project owner' });
+  expect(screen.getByText('Owned 1 · Shared 1')).toBeInTheDocument(); expect(screen.getByText('Member', { exact: true })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('link', { name: 'Project owner' })); await screen.findByRole('heading', { name: 'Project owner' });
+  expect(adminApi.account).toHaveBeenCalledWith(account.id); expect(adminApi.accountProjects).toHaveBeenCalledWith(account.id);
+  expect(screen.getByText('Editor', { exact: true })).toBeInTheDocument(); expect(screen.getByText('Other project', { exact: true })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /delete|suspend|grant|remove/i })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('link', { name: 'Back to users' })); await screen.findByRole('heading', { name: 'Users' });
+});
+it('handles profile-less users and searches email without inferring a name', async () => {
+  vi.mocked(adminApi.accounts).mockResolvedValue([{ ...account, display_name: null }, { ...account, id: 'unknown-internal', display_name: null, email: null }]);
+  show('/admin?view=accounts'); await screen.findByRole('link', { name: 'owner@example.invalid' });
+  expect(screen.getByRole('link', { name: 'Profile unavailable' })).toBeInTheDocument(); expect(screen.queryByText('unknown-internal')).not.toBeInTheDocument();
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'owner@' } }); expect(screen.queryByRole('link', { name: 'Profile unavailable' })).not.toBeInTheDocument();
+});
+it('retries a failed account lookup without exposing raw errors', async () => {
+  vi.mocked(adminApi.account).mockRejectedValueOnce(new Error('secret')).mockResolvedValueOnce(account); show('/admin/accounts/account-owner-internal');
+  expect(await screen.findByRole('alert')).not.toHaveTextContent('secret'); fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await screen.findByRole('heading', { name: 'Project owner' }); expect(screen.getByText('No items to display.')).toBeInTheDocument();
+});
+it('never displays a late account response after navigating to another user', async () => {
+  const other = { ...account, id: 'different-user', display_name: 'Another user', email: 'another@example.invalid' };
+  let resolveFirst!: (value: typeof account) => void;
+  vi.mocked(adminApi.account).mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve; })).mockResolvedValueOnce(other);
+  vi.mocked(adminApi.accounts).mockResolvedValue([account, other]);
+  show('/admin/accounts/account-owner-internal');
+  fireEvent.click(screen.getByRole('link', { name: 'Back to users' }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Another user' }));
+  await screen.findByRole('heading', { name: 'Another user' });
+  await act(async () => { resolveFirst(account); });
+  expect(screen.getByRole('heading', { name: 'Another user' })).toBeInTheDocument();
+  expect(screen.queryByText('owner@example.invalid')).not.toBeInTheDocument();
 });

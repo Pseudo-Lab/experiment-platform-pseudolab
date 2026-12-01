@@ -749,15 +749,51 @@ export const adminFeedbackApi = {
   delete: operationsFeedback.delete, addComment: operationsFeedback.addComment,
 };
 
+export interface AdminProject extends Omit<Project, 'access_role'> {
+  owner_account_id?: string | null;
+  owner_display_name?: string | null;
+  owner_email?: string | null;
+}
+export type AdminExperiment = Pick<Experiment, 'id' | 'name' | 'project_id' | 'product' | 'status' | 'created_at'> & {
+  registrant_source?: 'account' | 'legacy' | 'unknown';
+  registrant_account_id?: string | null;
+  registrant_display_name?: string | null;
+  registrant_email?: string | null;
+};
+export interface AdminAccount {
+  id: string;
+  display_name: string | null;
+  email: string | null;
+  created_at: number;
+  is_admin: boolean;
+  owned_projects: number;
+  shared_projects: number;
+}
+
 export const adminApi = {
-  projects: async (): Promise<Project[]> => {
+  projects: async (): Promise<AdminProject[]> => {
     const response = await apiFetch(`${API_BASE_URL}/admin/projects`);
     if (!response.ok) throw new Error("Could not load operations projects");
     return response.json();
   },
-  experiments: async (): Promise<Pick<Experiment, 'id' | 'name' | 'project_id' | 'product' | 'status' | 'created_at'>[]> => {
+  experiments: async (): Promise<AdminExperiment[]> => {
     const response = await apiFetch(`${API_BASE_URL}/admin/experiments`);
     if (!response.ok) throw new Error("Could not load operations experiments");
+    return response.json();
+  },
+  accounts: async (): Promise<AdminAccount[]> => {
+    const response = await apiFetch(`${API_BASE_URL}/admin/accounts`);
+    if (!response.ok) throw new Error('Could not load operations accounts');
+    return response.json();
+  },
+  account: async (id: string): Promise<AdminAccount> => {
+    const response = await apiFetch(`${API_BASE_URL}/admin/accounts/${encodeURIComponent(id)}`);
+    if (!response.ok) throw new Error('Could not load operations account');
+    return response.json();
+  },
+  accountProjects: async (id: string): Promise<Project[]> => {
+    const response = await apiFetch(`${API_BASE_URL}/admin/accounts/${encodeURIComponent(id)}/projects`);
+    if (!response.ok) throw new Error('Could not load account projects');
     return response.json();
   },
 };
