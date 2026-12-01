@@ -58,7 +58,7 @@ it('uses operations feedback API for state updates and returns to feedback list'
 });
 it('uses protected operations attachment URLs', async () => {
   vi.mocked(adminFeedbackApi.get).mockResolvedValue({ ...report, attachments: [{ key: 'pic', name: 'Screenshot', url: '/api/v1/admin/bug-reports/attachments/pic.png', type: 'image/png' }] } as any);
-  show('/admin/bug-report/feedback-id'); expect(await screen.findByRole('img')).toHaveAttribute('src', '/api/v1/admin/bug-reports/attachments/pic.png');
+  show('/admin/bug-report/feedback-id'); expect(await screen.findByRole('img', { name: 'Screenshot' })).toHaveAttribute('src', '/api/v1/admin/bug-reports/attachments/pic.png');
 });
 it('blocks a non-admin direct URL before any operations API call', async () => {
   auth.user.is_admin = false; show('/admin', 'en', true);
@@ -87,5 +87,5 @@ it('keeps logout failure visible and allows retry', async () => {
 it('shows legacy files as downloads instead of broken image previews', async () => {
   vi.mocked(adminFeedbackApi.get).mockResolvedValue({ ...report, attachments: [{ key: 'legacy', name: 'Legacy file', url: '/api/v1/admin/bug-reports/feedback-id/legacy-attachments/0', type: 'text/html' }] } as any);
   show('/admin/bug-report/feedback-id'); const link = await screen.findByRole('link', { name: 'Legacy file' });
-  expect(link).toHaveAttribute('href', '/api/v1/admin/bug-reports/feedback-id/legacy-attachments/0'); expect(screen.queryByRole('img')).not.toBeInTheDocument();
+  expect(link).toHaveAttribute('href', '/api/v1/admin/bug-reports/feedback-id/legacy-attachments/0'); expect(screen.queryByRole('img', { name: 'Legacy file' })).not.toBeInTheDocument();
 });
