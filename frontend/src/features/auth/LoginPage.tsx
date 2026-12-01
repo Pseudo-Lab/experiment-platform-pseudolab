@@ -3,9 +3,10 @@ import { useState, useEffect } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { Globe } from 'lucide-react';
 
-import { API_BASE_URL, apiFetch } from '@/services/http';
+import { AUTH_API_BASE_URL, apiFetch } from '@/services/http';
 import { Button } from '@/components/ui/button';
 import { useAuth } from './AuthContext';
+import { isOperationsWorkspacePath } from '@/lib/operationsWorkspace';
 import { safeReturnPath } from '@/lib/returnPath';
 
 interface LoginPageProps {
@@ -27,17 +28,19 @@ export function LoginPage({ lang, setLang }: LoginPageProps) {
   const requestedPath = safeReturnPath((location.state as { from?: unknown } | null)?.from)
     || safeReturnPath(searchParams.get('return_to'))
     || safeReturnPath(oauthReturnPath);
-  const nextPath = requestedPath || (user?.is_admin === true && !user.account_id ? '/admin' : '/projects');
+  const permittedPath = user?.is_admin !== true && /^\/admin(?:[/?#]|$)/.test(requestedPath || '') ? null : requestedPath;
+  const nextPath = permittedPath || (user?.is_admin === true && !user.account_id ? '/admin' : '/projects');
   useEffect(() => {
     if (state === 'authenticated') {
       try { sessionStorage.removeItem('oauthReturnPath'); } catch { /* Storage is optional. */ }
+      if (isOperationsWorkspacePath(nextPath.split(/[?#]/)[0])) window.location.replace(nextPath);
     }
-  }, [state]);
+  }, [state, nextPath]);
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [providersLoading, setProvidersLoading] = useState(true);
   useEffect(() => {
     let active = true;
-    apiFetch(`${API_BASE_URL}/auth/providers`)
+    apiFetch(`${AUTH_API_BASE_URL}/auth/providers`)
       .then(res => res.ok ? res.json() : { google: false })
       .then(data => { if (active) setGoogleEnabled(data.google === true); })
       .catch(() => { if (active) setGoogleEnabled(false); })
@@ -78,7 +81,7 @@ export function LoginPage({ lang, setLang }: LoginPageProps) {
   }[lang];
 
   if (state === 'authenticated') {
-    return <Navigate to={nextPath} replace />;
+    return isOperationsWorkspacePath(nextPath.split(/[?#]/)[0]) ? <p role="status">{lang === 'ko' ? '운영 작업공간으로 이동 중...' : 'Opening operations workspace...'}</p> : <Navigate to={nextPath} replace />;
   }
 
   return (
@@ -116,7 +119,7 @@ export function LoginPage({ lang, setLang }: LoginPageProps) {
         <Button type="button" variant="outline" className="google-sign-in mb-3 w-full gap-3" disabled={!googleEnabled || providersLoading}
           onClick={() => {
             try { sessionStorage.setItem('oauthReturnPath', requestedPath || '/projects'); } catch { /* Use the default destination. */ }
-            window.location.assign(`${API_BASE_URL}/auth/google/start`);
+            window.location.assign(`${AUTH_API_BASE_URL}/auth/google/start`);
           }}>
             <svg aria-hidden="true" viewBox="0 0 48 48" className="!size-5">
               <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z" />

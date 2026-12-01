@@ -105,6 +105,7 @@ interface MainLayoutProps {
     isAdmin?: boolean;
     onLogout?: () => void | Promise<void>;
     showAdminLink?: boolean;
+    operations?: boolean;
 }
 
 export const MainLayout: React.FC<MainLayoutProps> = ({
@@ -116,6 +117,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     accountId,
     isAdmin = true,
     showAdminLink = false,
+    operations = false,
     onLogout
 }) => {
     const [logoutFailed, setLogoutFailed] = useState(false);
@@ -260,6 +262,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 </div>
 
                 <nav aria-label={lang === 'ko' ? '프로젝트 탐색' : 'Project navigation'} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-4">
+                    {operations && <div className="shrink-0 border-b py-3"><Button asChild variant="ghost" className="w-full justify-start gap-3 px-3" title={lang === 'ko' ? '운영 관리로 돌아가기' : 'Back to operations'}><a href="/admin" aria-label={lang === 'ko' ? '운영 관리로 돌아가기' : 'Back to operations'}><ChevronLeft size={18} className="shrink-0" aria-hidden="true" />{isSidebarOpen && <span className="truncate">{lang === 'ko' ? '운영 관리로 돌아가기' : 'Back to operations'}</span>}</a></Button></div>}
                     {!isCommunity && (
                         <section aria-label={t.projects} className="flex min-h-0 shrink flex-col pt-4">
                             <div className={cn('flex shrink-0 gap-1', !isSidebarOpen && 'flex-col')}>
@@ -283,11 +286,19 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                                                     return;
                                                 }
                                                 setCurrentProjectId(project.id);
-                                                const retainTool = ['/experiments', '/feature-flags', '/api-key', '/project-settings'].includes(activePath)
+                                                const retainTool = ['/experiments', '/feature-flags', '/api-key', '/project-settings', '/placements'].includes(activePath)
                                                     && !(activePath === '/api-key' && project.access_role === 'viewer')
                                                     && !(activePath === '/project-settings' && (project.access_role || 'owner') !== 'owner');
                                                 if (!retainTool) handleNav('/experiments');
-                                                else if (window.innerWidth < 1024) setSidebarOpen(false);
+                                                else {
+                                                    // A summary deep link selects a project once; switching must not retain its target on reload.
+                                                    if (operations && new URLSearchParams(location.search).has('project')) {
+                                                        const params = new URLSearchParams(location.search);
+                                                        params.delete('project');
+                                                        navigate({ pathname: location.pathname, search: params.toString(), hash: location.hash }, { replace: true });
+                                                    }
+                                                    if (window.innerWidth < 1024) setSidebarOpen(false);
+                                                }
                                             }}>
                                             <FolderOpen size={14} aria-hidden="true" className="shrink-0" />
                                             <span className="truncate">{project.name}</span>
@@ -314,27 +325,32 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                             <SectionDivider label={currentProject.name} expanded={isSidebarOpen} />
                             <SidebarItem icon={FlaskConical} label={t.experiments} active={activePath.startsWith('/experiments')} expanded={isSidebarOpen} onClick={() => handleNav('/experiments')} />
                             {currentProject.access_role !== 'viewer' && <SidebarItem icon={Plug} label={t.apiKey} active={activePath === '/api-key'} expanded={isSidebarOpen} onClick={() => handleNav('/api-key')} />}
+                            {operations && <SidebarItem icon={Code2} label={t.placements} active={activePath === "/placements"} expanded={isSidebarOpen} onClick={() => handleNav("/placements")} />}
                             <SidebarItem icon={Flag} label={t.featureFlags} active={activePath === '/feature-flags'} expanded={isSidebarOpen} onClick={() => handleNav('/feature-flags')} />
                             {(currentProject.access_role || 'owner') === 'owner' && <SidebarItem icon={Settings} label={t.projectSettings} active={activePath === '/project-settings'} expanded={isSidebarOpen} onClick={() => handleNav('/project-settings')} />}
                         </section>
                     ) : isSidebarOpen && !isCommunity && !loading && !error && (
                         <p className="px-3 pt-5 text-xs leading-relaxed text-muted-foreground">{lang === 'ko' ? '프로젝트를 선택하면 실험과 도구가 표시됩니다.' : 'Choose a project to open its experiments and tools.'}</p>
                     )}
+                    {operations && <section className="shrink-0"><SectionDivider label={t.sectionOther} expanded={isSidebarOpen} />
+                      <SidebarItem icon={Code2} label={t.githubMetrics} active={activePath === '/metrics/github'} expanded={isSidebarOpen} onClick={() => handleNav('/metrics/github')} />
+                      <SidebarItem icon={Info} label={t.discordMetrics} active={activePath === '/metrics/discord'} expanded={isSidebarOpen} onClick={() => handleNav('/metrics/discord')} />
+                    </section>}
                 </nav>
 
                 <div className="shrink-0 px-3 pb-3 pt-2 mt-auto border-t dark:border-slate-800 bg-muted/40 space-y-1">
-                    <SidebarItem icon={Bug} label={t.bugReport} active={activePath.startsWith('/bug-report')} expanded={isSidebarOpen} onClick={() => handleNav('/bug-report')} secondary />
+                    {operations ? <Button asChild variant="ghost" className="w-full justify-start gap-3"><a href="/admin?view=feedback"><Bug size={17} />{isSidebarOpen && t.bugReport}</a></Button> : <SidebarItem icon={Bug} label={t.bugReport} active={activePath.startsWith('/bug-report')} expanded={isSidebarOpen} onClick={() => handleNav('/bug-report')} secondary />}
                     <Button asChild variant="ghost" className="w-full justify-start gap-3 px-3 text-muted-foreground" title={lang === 'ko' ? 'SDK 가이드 (새 탭)' : 'SDK guide (new tab)'}>
-                        <Link to="/docs/sdk" target="_blank" rel="noopener noreferrer" aria-describedby="sidebar-new-tab-hint" aria-label={lang === 'ko' ? 'SDK 가이드' : 'SDK guide'}>
+                        <a href="/docs/sdk" target="_blank" rel="noopener noreferrer" aria-describedby="sidebar-new-tab-hint" aria-label={lang === 'ko' ? 'SDK 가이드' : 'SDK guide'}>
                             <BookOpen aria-hidden="true" className="shrink-0" />
                             {isSidebarOpen && <><span>{lang === 'ko' ? 'SDK 가이드' : 'SDK guide'}</span><ExternalLink size={13} aria-hidden="true" className="ml-auto shrink-0" /></>}
-                        </Link>
+                        </a>
                     </Button>
                     <Button asChild variant="ghost" className="w-full justify-start gap-3 px-3 text-muted-foreground" title={lang === 'ko' ? '서비스 소개 (새 탭)' : 'About Iterglow (new tab)'}>
-                        <Link to="/" target="_blank" rel="noopener noreferrer" aria-describedby="sidebar-new-tab-hint" aria-label={lang === 'ko' ? '서비스 소개' : 'About Iterglow'}>
+                        <a href="/" target="_blank" rel="noopener noreferrer" aria-describedby="sidebar-new-tab-hint" aria-label={lang === 'ko' ? '서비스 소개' : 'About Iterglow'}>
                             <Info aria-hidden="true" className="shrink-0" />
                             {isSidebarOpen && <><span>{lang === 'ko' ? '서비스 소개' : 'About Iterglow'}</span><ExternalLink size={13} aria-hidden="true" className="ml-auto shrink-0" /></>}
-                        </Link>
+                        </a>
                     </Button>
                     <span id="sidebar-new-tab-hint" className="sr-only">{lang === 'ko' ? '새 탭에서 열립니다.' : 'Opens in a new tab.'}</span>
                     {isAdmin && currentProject?.id === 'demo-app' && (
@@ -351,8 +367,8 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                         <Button variant="ghost" size="icon" onClick={() => setSidebarOpen(!isSidebarOpen)} className="lg:hidden rounded-lg text-muted-foreground" aria-label="Open sidebar menu">
                             <Menu size={20} />
                         </Button>
-                        <h2 className="text-sm font-semibold text-muted-foreground hidden sm:block">
-                            {currentSectionLabel}
+                        <h2 className={cn("min-w-0 text-sm font-semibold text-muted-foreground", !operations && "hidden sm:block")}>
+                            {operations && <span className="mr-2 rounded border px-2 py-1 text-xs">{lang === 'ko' ? '운영 작업공간' : 'Operations workspace'}</span>}{operations ? <span className="hidden sm:inline">{currentSectionLabel}</span> : currentSectionLabel}
                         </h2>
                     </div>
 
@@ -379,7 +395,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                                 </DropdownMenuLabel>
                                 <DropdownMenuSeparator />
                                 {showAdminLink && <DropdownMenuItem asChild>
-                                    <Link to="/admin">{lang === 'ko' ? '운영 관리' : 'Operations'}</Link>
+                                    <a href="/admin">{lang === 'ko' ? '운영 관리' : 'Operations'}</a>
                                 </DropdownMenuItem>}
                                 <DropdownMenuItem
                                     className="min-h-11 gap-2"
@@ -401,7 +417,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                     </div>
                 </header>
                 <div className="flex-1 p-4 md:p-8 overflow-auto">
-                    {accountId && <ProjectInvitationInbox key={accountId} lang={lang} />}
+                    {accountId && !operations && <ProjectInvitationInbox key={accountId} lang={lang} />}
                     {isWorkspace && loading && !(activePath === '/project-settings' && currentProject) ? (
                         <p role="status" className="text-sm text-muted-foreground">{lang === 'ko' ? '프로젝트를 불러오는 중...' : 'Loading projects...'}</p>
                     ) : isWorkspace && error ? (

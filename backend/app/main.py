@@ -80,7 +80,13 @@ async def require_admin_session(request: Request, call_next):
         except HTTPException as exc:
             return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail},
                                 headers={"Cache-Control": "no-store"})
-    if is_api and public and request.method != "OPTIONS":
+    # Operations SDK previews retain the original credential/tenant checks, but
+    # remain private operator routes for authentication, Origin checks and caching.
+    workspace_prefix = f"{settings.API_V1_STR}/admin/workspace"
+    workspace_sdk = path.startswith(workspace_prefix + "/") and _is_public_api_path(
+        settings.API_V1_STR + path[len(workspace_prefix):], request.method
+    )
+    if is_api and (public or workspace_sdk) and request.method != "OPTIONS":
         try:
             await enforce_sdk_scope(request)
         except HTTPException as exc:

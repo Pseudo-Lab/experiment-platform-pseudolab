@@ -1,3 +1,4 @@
+import { operationsWorkspace } from '@/lib/operationsWorkspace';
 import { AcceptProjectInvitation } from './ProjectSharing';
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -32,7 +33,7 @@ const t = {
     sdkConnected: '연결됨',
     sdkNotConnected: 'SDK 미설치',
     sdkChecking: '확인 중...',
-    owner: '소유자', viewer: '조회자', editor: '편집자',
+    operator: '운영 관리자', owner: '소유자', viewer: '조회자', editor: '편집자',
   },
   en: {
     title: 'Project list',
@@ -55,7 +56,7 @@ const t = {
     sdkConnected: 'Connected',
     sdkNotConnected: 'SDK not installed',
     sdkChecking: 'Checking...',
-    owner: 'Owner', viewer: 'Viewer', editor: 'Editor',
+    operator: 'Operator', owner: 'Owner', viewer: 'Viewer', editor: 'Editor',
   },
 };
 
@@ -153,7 +154,7 @@ export function Projects({ lang }: Props) {
 
   return (
     <div className="space-y-6">
-      <AcceptProjectInvitation lang={lang} />
+      {!operationsWorkspace && <AcceptProjectInvitation lang={lang} />}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-foreground">{tr.title}</h1>
         <Button onClick={() => setShowForm(!showForm)} size="sm" className="gap-2">
@@ -246,7 +247,7 @@ export function Projects({ lang }: Props) {
                         </button>
                       </CardTitle>
                       {renderSdkBadge(p.id)}
-                      <span className="text-xs text-muted-foreground">{tr[p.access_role || 'owner']}</span>
+                      <span className="text-xs text-muted-foreground">{operationsWorkspace ? tr.operator : tr[p.access_role || 'owner']}</span>
                     </div>
                   </div>
                   <span className="text-xs text-muted-foreground shrink-0">

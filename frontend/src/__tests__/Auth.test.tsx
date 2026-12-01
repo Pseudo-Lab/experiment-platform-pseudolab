@@ -36,6 +36,9 @@ it('restores a session and returns to the original protected route', async () =>
 
 it.each([
   ['/', '/'],
+  ['/admin', '/projects'],
+  ['/admin?view=accounts', '/projects'],
+  ['/admin/workspace/experiments/other?view=results', '/projects'],
   ['/experiments?view=results#conversions', '/experiments?view=results#conversions'],
   ['/projects#invite=synthetic-token', '/projects#invite=synthetic-token'],
   ['//evil.invalid', '/projects'],

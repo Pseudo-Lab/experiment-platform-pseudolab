@@ -2,50 +2,41 @@ Status: draft
 Owner: soo
 Last-Validated: 2026-12-01
 
-# Separate the Iterglow operations console
+# Separate Iterglow operations from the member workspace
 
-Local candidate on `feat/admin-console-20261201`, based on `4c1654f`. No new account, role grant, database migration, production access or deployment.
+Local candidate on `feat/admin-console-20261201`, based on `4c1654f`. No new account, role grant, database migration, production access or deployment. This current handoff supersedes the earlier phase-1 limitation that legacy administrator screens had no operations replacement.
 
-## Behavior
+## Behavior and access
 
-- Existing Google administrator enters `/admin` from the account menu. Ordinary workspace APIs use actual project membership, including viewer restrictions, even for that administrator.
-- Operations provides searchable read-only global project/experiment summaries and existing feedback status, severity, comment and delete actions. Summary endpoints omit credentials and participant-level results.
-- Explicit `/api/v1/admin/*` APIs require administrator authorization. Normal Google-account SDK calls require the existing project credentials. `/auth/me` preserves the actual administrator identity.
-- Existing accountless password administrator APIs remain compatible, subject to the existing enabled/disabled setting. Nothing enables password login or changes credentials. Its UI enters operations directly because it has no project memberships.
-- Operations attachment URLs preserve private-report permissions. Legacy files are downloads; operations does not mount uploads. Failed summary queries return 503 instead of empty success.
+- The existing Google administrator opens `/admin` from the account menu. It provides searchable global experiment/project summaries, ownership and registered-account associations, read-only users and memberships, and existing feedback operations.
+- Names in the experiment/project tables open the protected `/admin/workspace` for experiment detail, results, collection health and decisions, or project settings and members. Its existing screens also provide Feature Flags, shared-segment controls, GitHub/Discord analytics, Placements and the bundled demo-app example. This preserves existing operator capabilities; account suspension/deletion and new role grants are not added.
+- Ordinary Google-account workspace screens/APIs continue to use actual project memberships, including for the administrator. Operations selection uses `operationsCurrentProjectId`, independently of ordinary `currentProjectId`. Validated summary deep links persist their selection; switching removes a stale `?project=` target.
+- The operations project directory labels access as **Operator**, not an assertion that the operator owns every project. Actual ownership is shown in the global summary and member list. Experiment registered-account identity resolves only an exact platform-account ID; legacy/manual identifiers are never inferred by email or project ownership.
+- Summary/account endpoints omit API credentials, Google subjects and sessions. They use strict storage reads and `no-store`. Project summaries do not inherit an owner `access_role`. User account counts match actual project membership rows.
+- Existing accountless password administrator APIs/UI remain compatible, subject to their existing enabled/disabled setting. Nothing enables password login or changes credentials. Accountless operators return to `/admin`, avoiding the member-workspace redirect loop.
 
-## Validation
+## Routing and SDK boundaries
 
-Backend: 770 tests passed (six existing deprecation warnings). Frontend: 390 tests passed; production build passed. Browser: six scenarios passed, covering KO/EN at 1280/390 pixels and member/anonymous guards. Checked normal scope, account-menu entry, global summaries, search, feedback status and return to normal scope. Chrome 159 sandbox enabled.
+`/admin/workspace` uses the native router basename. Entering/leaving this workspace uses document navigation so router and data API scope initialize together. Login/logout/session status always use the canonical authentication API. Safe login returns preserve query/hash, and non-administrators cannot restore an operations destination or issue management requests.
 
-Browser evidence uses synthetic local API fixtures; real Google OAuth and production data were not exercised. Backend authorization tests use real middleware and isolated SQLite/R2 stubs. Gemini Neon High independent review led to SDK demotion, strict summary reads, protected attachment URLs/downloads and accountless navigation fixes. Its JSX finding was corrected and verified by focused/full tests and build.
+Explicit existing management router aliases live at `/api/v1/admin/workspace/*`, protected by the operator gate. SDK aliases also run the existing credential and tenant-isolation checks: a demo key cannot address another project, and owned SDK events remain in their project-specific storage. Original public SDK contracts and the published SDK package are unchanged.
 
-Evidence: `/home/ubuntu/.codex/reviews/iterglow-admin-console-20261201/`.
+The bundled operator example requires a same-origin API proxy, as provided by the production frontend and Vite `/api` proxy. A split-origin example configuration reports this requirement immediately rather than retrying unauthenticated requests. No cross-site cookie option or global fetch patch was added to the customer SDK.
 
-## Preview and remaining boundary
+Feedback uses its explicit `/api/v1/admin/bug-reports/*` contract. The workspace does not alias feedback uploads or authentication routes. Feedback deep links preserve their report ID; private attachment URLs and legacy download behavior remain protected.
 
-Tailscale preview: `http://100.93.131.78:4296/admin` (synthetic data, no real Google login or production connection).
+## Validation and evidence
 
-This phase does not reproduce installation-wide analytics, segments, placements, example app or participant-level result interfaces inside operations. Google administrators cannot use those legacy APIs from normal member mode. Review the required migration scope before production release; this is not a complete migration of every legacy administrator feature.
+Backend: 786 tests passed, including real middleware/SQLite regressions for operator/member/anonymous boundaries, SDK keys and cross-project writes, owned event storage, and preservation of ordinary account scope. Six existing deprecation warnings remain.
 
-No remote branch was created. Preserve the local branch/worktree and preview for user review and follow-up; stop the independent reviewer after preserving its report. Publication requires a separate instruction for this change.
+Frontend: 411 tests passed. Subsequent small sidebar/example guard and access-label refinements passed their related tests (67 and 17); the final TypeScript/Vite build passed. Existing Browserslist data notice remains; the final build has no oversized-chunk warning.
 
-## Design refinement for the review preview
+Browser: the operations compatibility flow covers KO/EN at desktop/mobile sizes plus member/anonymous direct-route guards. Evidence uses only synthetic local API fixtures and simulated authentication results, not real Google OAuth or production data. Chrome 159 runs with its sandbox enabled. The full evidence and exact case outcomes are in `/home/ubuntu/.codex/reviews/iterglow-admin-console-20261201/compat-browser-results.json`.
 
-User feedback: the initial operations UI felt visually unfinished; the event QR request was clarified as a Bingo task and is excluded here. This refinement is limited to the existing operations surface, not the ordinary user pages.
+Gemini Carbon High independently reviewed the compatibility design and bounded diff. Adopted its SDK tenant-guard finding, validated selection persistence, report-ID redirect, member login-return restriction, hidden operations invitation inbox, and collapsed-sidebar feedback. Its final bounded verdict has no P0/P1 blockers. Earlier ownership/security/design reports remain in the same evidence directory.
 
-Reused the approved Iterglow logo, compact top bar, responsive operations navigation, joined search/table panel, clearer section titles and semantic single-line statuses. A zero-minimum grid track keeps narrow English navigation contained. Existing functionality, authentication and APIs are unchanged. This direction is implemented for review, not a project-wide new design standard.
+## Preview and release boundary
 
-References: GitHub Primer DataTable (`https://primer.style/product/components/data-table/`), Vercel projects overview (`https://vercel.com/docs/projects`). Gemini Neon High independently reviewed the initial visual weaknesses and reference patterns; branded header, unified list, and readable statuses were adopted. Alternative stacked mobile cards and a mandatory table-component migration were not adopted; semantic horizontally scrollable tables remain.
+Tailscale: `http://100.93.131.78:4296/admin`. Synthetic data only; no actual Google sign-in or production connection. User review and explicit release instruction remain before publication/main/GitOps deployment. Authorized release must verify actual Google sign-in, operator access and ordinary account scope against the live service.
 
-Verification: focused operations/feedback tests and all 390 frontend tests passed; production build passed. Final responsive browser evidence is recorded in `design-browser-results.json` under the existing evidence directory (synthetic local API only). No backend changes or production writes in this refinement.
-
-## Ownership identity and read-only users
-
-Project summaries now include the actual project owner's profile. Experiment summaries show the **registered account** associated with `experiments.owner_id`, not an asserted audit of the human creator: the Google creation route stamps its account ID, while legacy/password creation can contain manually supplied strings. Resolve only an exact platform-account ID; never infer by email or project owner. Linked accounts with missing profiles, unowned projects and legacy/unknown associations are distinct states; raw legacy identifiers are not returned.
-
-Operations adds GET-only account list, account detail and project membership endpoints. Names/emails, UTC signup dates, administrator designation and owned/shared project counts are visible only through the existing administrator boundary. Account details show actual project roles. No new account, grants, suspension, deletion or project/experiment detail editor is added. Google subject/session data and project credentials remain excluded, with strict storage failures and no-store responses. Global project summaries no longer emit an inherited owner access_role.
-
-The users request is lazy and separate from the other lists. Identity navigation, email search, profile-less fallback, zero memberships, failed lookup/retry and stale account-response guards are covered. Gemini Neon High's independent review led to explicit summary DTOs, matching aggregate/detail project scope, Python administrator evaluation and truthful association labels.
-
-Validation for this addition: 774 backend tests, 397 frontend tests, production build, eight KO/EN responsive/browser guard scenarios passed. Browser evidence remains local synthetic data, with production OAuth and data untouched. See `users-review.md`, `users-browser-results.json` and `users-*-full.log` in the existing evidence directory. Updated preview remains at the same URL; its process was restarted with extended synthetic fixtures. No remote branch or deployment. Retain local branch/worktree and preview for review.
+No remote branch exists for this task. Preserve the local branch/worktree and preview for review and follow-up; the completed independent review worker is stopped after its report is preserved.

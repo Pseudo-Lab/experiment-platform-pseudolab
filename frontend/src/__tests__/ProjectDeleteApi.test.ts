@@ -1,7 +1,7 @@
 import { projectApi } from '@/services/api';
 import { apiFetch } from '@/services/http';
 
-vi.mock('@/services/http', () => ({ API_BASE_URL: '/api/v1', apiFetch: vi.fn() }));
+vi.mock('@/services/http', () => ({ API_BASE_URL: '/api/v1', AUTH_API_BASE_URL: '/api/v1', apiFetch: vi.fn() }));
 
 afterEach(() => { vi.resetAllMocks(); });
 
