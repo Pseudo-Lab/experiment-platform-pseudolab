@@ -2,6 +2,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -997,3 +998,126 @@ def test_operations_users_deny_members_anonymous_and_storage_failure(clients, mo
     response = a.get('/api/v1' + path)
     assert response.status_code == 503
     assert response.headers['cache-control'] == 'no-store'
+
+
+
+def test_every_admin_operation_rejects_anonymous_and_forged_member_authority(clients, mock_d1):
+    member, _, _ = clients
+    key = project(member, 'security-probe')
+    anonymous = TestClient(app, base_url='https://testserver')
+    operations = [(method.upper(), re.sub(r"\{[^}]+\}", '0', path))
+                  for path, methods in app.openapi()['paths'].items()
+                  if path.startswith('/api/v1/admin/')
+                  for method in methods if method in {'get', 'post', 'put', 'patch', 'delete', 'head'}]
+    assert len(operations) >= 90  # Includes the complete workspace aliases, not just summary endpoints.
+    writes_before = mock_d1.total_changes
+    for client, expected in [(member, 403), (anonymous, 401)]:
+        for method, path in operations:
+            response = client.request(method, path, json={'is_admin': True, 'role': 'admin', 'account_id': 'a'}, headers={
+                'X-Admin': 'true', 'X-Account-ID': 'a', 'X-User-Role': 'admin',
+                'X-API-Key': key, 'Authorization': 'Bearer fake', 'Origin': 'https://testserver',
+            })
+            assert response.status_code == expected, (method, path, response.status_code, response.text)
+            assert response.headers['cache-control'] == 'no-store'
+            assert set(response.json()) == {'detail'}
+    assert mock_d1.total_changes == writes_before
+
+
+@pytest.mark.parametrize('path', [
+    '/api/v1/%61dmin/accounts', '/api/v1/admin%2Faccounts',
+    '/api/v1/admin//accounts', '/api/v1/admin/accounts/',
+    '/api/v1/admin/workspace/../accounts',
+    '/api/v1/admin/workspace/%2e%2e/accounts',
+    '/api/v1/admin%2fworkspace/projects/',
+    '/api/v1/admin/workspace/projects%2fsecurity-probe%2fapi-key',
+    '/api/v1//admin/accounts', '/api/v1/admin/workspace/experiments/%2e%2e/result',
+])
+def test_admin_path_encodings_do_not_bypass_member_authorization(clients, path):
+    member, _, _ = clients
+    response = member.get(path, follow_redirects=True)
+    assert response.status_code in {401, 403, 404}, (path, response.text)
+    assert response.headers['cache-control'] == 'no-store'
+
+
+@pytest.mark.parametrize('failure', ['expired', 'revoked', 'tampered', 'role_removed', 'recovery_disabled'])
+def test_admin_rechecks_session_and_role_on_every_request(clients, mock_d1, monkeypatch, failure):
+    operator, _, recovery = clients
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    client = recovery if failure == 'recovery_disabled' else operator
+    token = client.cookies.get(settings.AUTH_COOKIE_NAME)
+    url = '/api/v1/admin/accounts'
+    assert client.get(url).status_code == 200
+    if failure == 'expired':
+        mock_d1.execute('UPDATE platform_session SET expires_at=1 WHERE account_id=?', ['a'])
+    elif failure == 'revoked':
+        assert client.post('/api/v1/auth/logout').status_code == 200
+    elif failure == 'tampered':
+        token += '-forged'
+    elif failure == 'role_removed':
+        monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', None)
+    else:
+        monkeypatch.setattr(settings, 'PASSWORD_LOGIN_ENABLED', False)
+    replay = TestClient(app, base_url='https://testserver')
+    replay.cookies.set(settings.AUTH_COOKIE_NAME, token)
+    for path in ['/api/v1/admin/accounts', '/api/v1/admin/workspace/projects/']:
+        response = replay.get(path)
+        assert response.status_code == (403 if failure == 'role_removed' else 401)
+        assert response.headers['cache-control'] == 'no-store'
+
+
+@pytest.mark.parametrize('origin', ['https://attacker.invalid', 'null', 'https://testserver.attacker.invalid'])
+def test_admin_origin_checks_cover_mutations_and_private_reads(clients, monkeypatch, mock_d1, origin):
+    operator, _, _ = clients
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    writes_before = mock_d1.total_changes
+    for method, path, body in [
+        ('GET', '/api/v1/admin/accounts', None),
+        ('POST', '/api/v1/admin/srm-check', {}),
+        ('POST', '/api/v1/admin/workspace/projects/', {'id': 'should-not-exist', 'name': 'Blocked'}),
+        ('DELETE', '/api/v1/admin/bug-reports/anything', None),
+        ('PATCH', '/api/v1/admin/workspace/projects/anything', {'base_url': 'https://attacker.invalid'}),
+    ]:
+        response = operator.request(method, path, json=body, headers={'Origin': origin})
+        assert response.status_code == 403, (path, response.text)
+        assert response.headers['cache-control'] == 'no-store'
+    assert mock_d1.total_changes == writes_before
+
+
+def test_admin_identity_storage_failure_cannot_return_cached_authority(clients, monkeypatch):
+    from app.db import d1
+    from fastapi import HTTPException
+    operator, _, _ = clients
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    assert operator.get('/api/v1/admin/accounts').status_code == 200
+    async def unavailable(*args, **kwargs):
+        raise HTTPException(503, 'Credential storage unavailable')
+    monkeypatch.setattr(d1, 'security_query', unavailable)
+    for path in ['/api/v1/admin/accounts', '/api/v1/admin/workspace/projects/', '/api/v1/auth/me']:
+        response = operator.get(path)
+        assert response.status_code == 503
+        assert response.json() == {'detail': 'Credential storage unavailable'}
+        assert response.headers['cache-control'] == 'no-store'
+
+
+@pytest.mark.parametrize('site', [None, 'cross-site', 'same-site', 'none'])
+def test_ops_cookie_get_cannot_write_exposures_from_untrusted_navigation(clients, monkeypatch, mock_d1, site):
+    operator, _, recovery = clients
+    project(recovery, 'legacy-csrf')
+    assert recovery.post('/api/v1/feature-flags/', json={
+        'flag_key': 'csrf-flag', 'project_id': 'legacy-csrf', 'enabled': True,
+    }).status_code == 201
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    headers = {} if site is None else {'Sec-Fetch-Site': site}
+    path = '/api/v1/admin/workspace/feature-flags/decide?flag_key=csrf-flag&user_id=navigation'
+    before = mock_d1.total_changes
+    for blocked in [path, path.replace('/decide?', '/decide/?'),
+                    '/api/v1/admin/workspace/experiments/assignment?experiment_id=probe&uid=navigation',
+                    '/api/v1/admin/workspace/experiments/probe/assign/navigation/']:
+        response = operator.get(blocked, headers=headers)
+        assert response.status_code == 403, (blocked, response.text)
+        assert response.headers['cache-control'] == 'no-store'
+    assert mock_d1.total_changes == before
+    # The actual same-origin UI request still evaluates and records one exposure.
+    valid = operator.get(path, headers={'Sec-Fetch-Site': 'same-origin'})
+    assert valid.status_code == 200, valid.text
+    assert mock_d1.execute("SELECT COUNT(*) FROM feature_flag_exposure WHERE flag_key='csrf-flag'").fetchone()[0] == 1

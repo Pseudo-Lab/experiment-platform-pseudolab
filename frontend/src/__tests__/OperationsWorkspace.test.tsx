@@ -3,7 +3,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import App from '@/App';
 import { API_BASE_URL, AUTH_API_BASE_URL, apiFetch } from '@/services/http';
 import { authApi } from '@/services/authApi';
-import { projectApi, adminApi } from '@/services/api';
+import { projectApi, adminApi, adminFeedbackApi, experimentApi, experimentResultApi, decisionApi } from '@/services/api';
 import { API_BASE_URL as exampleApiBase } from '@/features/example/lib/apiBase';
 import { isOperationsWorkspacePath } from '@/lib/operationsWorkspace';
 
@@ -100,4 +100,26 @@ it('persists a validated project deep link and removes its target after switchin
   expect(localStorage.getItem('operationsCurrentProjectId')).toBe('next');
   expect(localStorage.getItem('currentProjectId')).toBe('member-project');
   expect(screen.getByTestId('route')).toHaveTextContent(/^\/project-settings$/);
+});
+
+
+it.each([
+  ['experiment read', () => experimentApi.get('../../accounts?x=1#f'), '/experiments/', '', 'GET'],
+  ['experiment update', () => experimentApi.update('../../accounts?x=1#f', { name: 'Safe' }), '/experiments/', '', 'PATCH'],
+  ['experiment delete', () => experimentApi.delete('../../accounts?x=1#f'), '/experiments/', '', 'DELETE'],
+  ['experiment adoption', () => experimentApi.adoptWinner('../../accounts?x=1#f', 'treatment'), '/experiments/', '/adopt-winner', 'POST'],
+  ['experiment result', () => experimentResultApi.getResult('../../accounts?x=1#f'), '/experiments/', '/result', 'GET'],
+  ['decisions', () => decisionApi.list('../../accounts?x=1#f'), '/experiments/', '/decisions', 'GET'],
+  ['notes', () => decisionApi.listNotes('../../accounts?x=1#f'), '/experiments/', '/learning-notes', 'GET'],
+  ['feedback read', () => adminFeedbackApi.get('../../accounts?x=1#f'), '/admin/bug-reports/', '', 'GET'],
+  ['feedback update', () => adminFeedbackApi.update('../../accounts?x=1#f', { status: 'resolved' }), '/admin/bug-reports/', '', 'PATCH'],
+  ['feedback comment', () => adminFeedbackApi.addComment('../../accounts?x=1#f', 'Safe'), '/admin/bug-reports/', '/comments', 'POST'],
+  ['feedback delete', () => adminFeedbackApi.delete('../../accounts?x=1#f'), '/admin/bug-reports/', '', 'DELETE'],
+] as const)('keeps %s IDs in one API path segment', async (_name, invoke, resource, suffix, method) => {
+  await invoke();
+  const prefix = resource.startsWith('/admin/') ? AUTH_API_BASE_URL : base;
+  const expected = prefix + resource + encodeURIComponent('../../accounts?x=1#f') + suffix;
+  expect(requests).toEqual([expected]);
+  expect(new URL(requests[0], location.origin).pathname).toBe(new URL(expected, location.origin).pathname);
+  expect(vi.mocked(fetch).mock.calls[0][1]?.method || 'GET').toBe(method);
 });
