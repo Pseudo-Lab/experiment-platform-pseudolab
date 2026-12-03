@@ -25,6 +25,7 @@ import {
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuItem, DropdownMenuLabel } from '../components/ui/dropdown-menu';
 import { useProject } from '../contexts/ProjectContext';
 
@@ -122,12 +123,18 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     const location = useLocation();
     const navigate = useNavigate();
     const { projects, currentProjectId, currentProject, setCurrentProjectId, loading, error, reloadProjects } = useProject();
+    const [projectSwitcherOpen, setProjectSwitcherOpen] = useState(false);
+    const [projectSearch, setProjectSearch] = useState('');
+    const projectSwitcherRef = useRef<HTMLButtonElement>(null);
+    const sidebarMenuRef = useRef<HTMLButtonElement>(null);
+    const filteredProjects = projects.filter(project => project.name.toLocaleLowerCase().includes(projectSearch.trim().toLocaleLowerCase()));
+    const closeProjectSwitcher = (restoreFocus = true) => {
+        setProjectSwitcherOpen(false);
+        setProjectSearch('');
+        if (restoreFocus) projectSwitcherRef.current?.focus();
+    };
     const projectListRef = useRef<HTMLDivElement>(null);
     const [projectListOverflows, setProjectListOverflows] = useState(false);
-    const projectShortcuts = projects.slice(0, 5);
-    if (currentProject && !projectShortcuts.some(project => project.id === currentProject.id)) {
-        projectShortcuts.splice(4, 1, currentProject);
-    }
 
     const activePath = location.pathname.replace(/\/+$/, '') || '/';
     const isProjectManagement = activePath === '/projects';
@@ -135,11 +142,18 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     const isWorkspace = isWorkspaceList || activePath.startsWith('/experiments/');
 
     useEffect(() => {
+        if (!isSidebarOpen) {
+            setProjectSwitcherOpen(false);
+            setProjectSearch('');
+        }
+    }, [isSidebarOpen]);
+
+    useEffect(() => {
         const list = projectListRef.current;
         if (!list) { setProjectListOverflows(false); return; }
         const update = () => {
             setProjectListOverflows(list.scrollHeight > list.clientHeight + 1);
-            if (isProjectManagement) return;
+            if (isProjectManagement || projectSearch.trim()) return;
             const active = list.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
             if (!active) return;
             const bounds = list.getBoundingClientRect();
@@ -150,12 +164,16 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
         update();
         window.addEventListener('resize', update);
         return () => window.removeEventListener('resize', update);
-    }, [currentProjectId, projects, isSidebarOpen, isProjectManagement, loading, error, currentProject?.access_role]);
+    }, [currentProjectId, projects, isSidebarOpen, isProjectManagement, loading, error, currentProject?.access_role, projectSwitcherOpen, projectSearch]);
 
 
     const handleNav = (path: string) => {
+        closeProjectSwitcher(false);
         navigate(path);
-        if (window.innerWidth < 1024) setSidebarOpen(false);
+        if (window.innerWidth < 1024) {
+            setSidebarOpen(false);
+            sidebarMenuRef.current?.focus();
+        }
     };
 
     const translations = {
@@ -249,26 +267,44 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                     </button>
                 </div>
 
-                <nav aria-label={lang === 'ko' ? '프로젝트 탐색' : 'Project navigation'} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-4">
-                    <section aria-label={t.projects} className="flex min-h-0 shrink flex-col pt-4">
+                <nav aria-label={lang === 'ko' ? '프로젝트 탐색' : 'Project navigation'} className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain px-3 pb-4">
+                    <section aria-label={t.projects} className="shrink-0 pt-4" onKeyDown={event => {
+                        if (event.key === 'Escape' && projectSwitcherOpen) {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            closeProjectSwitcher();
+                        }
+                    }}>
                         <div className={cn('flex shrink-0 gap-1', !isSidebarOpen && 'flex-col')}>
-                            <SidebarItem icon={FolderOpen} label={t.projects} active={isProjectManagement} expanded={isSidebarOpen} onClick={() => handleNav('/projects')} />
+                            {isSidebarOpen ? <Button ref={projectSwitcherRef} type="button" variant="ghost" className="min-h-11 min-w-0 flex-1 justify-start gap-3 px-3"
+                                aria-label={lang === 'ko' ? `프로젝트 전환: ${currentProject?.name || '프로젝트 선택'}` : `Switch project: ${currentProject?.name || 'Choose project'}`}
+                                aria-expanded={projectSwitcherOpen} aria-controls="sidebar-project-switcher"
+                                title={currentProject?.name || t.projects}
+                                onClick={() => { setProjectSwitcherOpen(!projectSwitcherOpen); setProjectSearch(''); }}>
+                                <FolderOpen size={18} className="shrink-0" aria-hidden="true" />
+                                <span className="truncate">{currentProject?.name || (lang === 'ko' ? '프로젝트 선택' : 'Choose project')}</span>
+                                <ChevronDown size={16} aria-hidden="true" className={cn('ml-auto shrink-0', projectSwitcherOpen && 'rotate-180')} />
+                            </Button> : <SidebarItem icon={FolderOpen} label={t.projects} active={isProjectManagement} expanded={false} onClick={() => handleNav('/projects')} />}
                             <Button variant="ghost" size="icon" className="min-h-11 min-w-11 shrink-0 text-muted-foreground" aria-label={t.newProject} title={t.newProject} onClick={() => handleNav('/projects?create=1')}>
                                 <Plus size={18} />
                             </Button>
                         </div>
-                        {isSidebarOpen && (
-                            <div className="mt-2 flex min-h-0 flex-col">
-                                <div ref={projectListRef} role="group" aria-label={lang === 'ko' ? '프로젝트 빠른 전환' : 'Quick project switch'} className="project-shortcut-scroll -mx-1 min-h-14 max-h-32 scroll-py-1 space-y-1 overflow-y-auto overscroll-contain border-y border-border/60 bg-muted/20 p-1">
+                        {isSidebarOpen && projectSwitcherOpen && (
+                            <div id="sidebar-project-switcher" className="mt-2 space-y-2">
+                                {!loading && !error && projects.length > 0 && <Input autoFocus type="search" value={projectSearch}
+                                    onChange={event => setProjectSearch(event.target.value)} className="min-h-11"
+                                    aria-label={lang === 'ko' ? '프로젝트 검색' : 'Search projects'} placeholder={lang === 'ko' ? '프로젝트 검색' : 'Search projects'} /> }
+                                <div ref={projectListRef} role="group" aria-label={lang === 'ko' ? '프로젝트 빠른 전환' : 'Quick project switch'} className="project-shortcut-scroll -mx-1 min-h-14 max-h-[40dvh] scroll-py-1 space-y-1 overflow-y-auto border-y border-border/60 bg-muted/20 p-1">
                                 {loading ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{lang === 'ko' ? '불러오는 중...' : 'Loading...'}</p> : error ? (
                                     <Button variant="ghost" className="h-auto w-full justify-start whitespace-normal text-left text-xs" onClick={() => void reloadProjects()}>{lang === 'ko' ? '프로젝트 다시 불러오기' : 'Retry loading projects'}</Button>
-                                ) : projectShortcuts.map(project => (
+                                ) : filteredProjects.length === 0 ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{projectSearch.trim() ? (lang === 'ko' ? '검색 결과가 없습니다.' : 'No matching projects.') : (lang === 'ko' ? '프로젝트가 없습니다.' : 'No projects yet.')}</p> : filteredProjects.map(project => (
                                     <button key={project.id} type="button" aria-label={project.name} title={project.name}
                                         aria-pressed={!isProjectManagement && currentProjectId === project.id}
                                         className={cn('flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring', !isProjectManagement && currentProjectId === project.id ? 'bg-accent font-semibold text-accent-foreground' : 'text-muted-foreground')}
                                         onClick={() => {
+                                            closeProjectSwitcher(window.innerWidth >= 1024);
                                             if (project.id === currentProjectId && isWorkspace) {
-                                                if (window.innerWidth < 1024) setSidebarOpen(false);
+                                                if (window.innerWidth < 1024) { setSidebarOpen(false); sidebarMenuRef.current?.focus(); }
                                                 return;
                                             }
                                             setCurrentProjectId(project.id);
@@ -276,24 +312,24 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                                                 && !(activePath === '/api-key' && project.access_role === 'viewer')
                                                 && !(activePath === '/project-settings' && (project.access_role || 'owner') !== 'owner');
                                             if (!retainTool) handleNav('/experiments');
-                                            else if (window.innerWidth < 1024) setSidebarOpen(false);
+                                            else {
+                                                if (window.innerWidth < 1024) { setSidebarOpen(false); sidebarMenuRef.current?.focus(); }
+                                            }
                                         }}>
                                         <FolderOpen size={14} aria-hidden="true" className="shrink-0" />
                                         <span className="truncate">{project.name}</span>
                                     </button>
                                 ))}
                                 </div>
-                                {!loading && !error && projects.length > 0 && (
-                                    <div className="flex h-9 shrink-0 items-center justify-between gap-1">
+                                <div className="flex h-9 shrink-0 items-center justify-between gap-1">
                                         <span className="flex items-center gap-1 whitespace-nowrap text-[11px] text-muted-foreground">
                                             {projectListOverflows && <><ChevronsUpDown size={12} aria-hidden="true" />{lang === 'ko' ? '스크롤' : 'Scroll'}</>}
                                         </span>
                                         <Button variant="ghost" size="sm" className="h-8 gap-1 px-1 text-xs text-foreground" onClick={() => handleNav('/projects')}>
-                                            {lang === 'ko' ? `전체 ${projects.length}개 보기` : `View all ${projects.length}`}
+                                            {projects.length === 0 ? t.projects : lang === 'ko' ? `전체 ${projects.length}개 보기` : `View all ${projects.length}`}
                                             <ChevronRight size={13} aria-hidden="true" />
                                         </Button>
                                     </div>
-                                )}
                             </div>
                         )}
                     </section>
@@ -306,7 +342,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                             {(currentProject.access_role || 'owner') === 'owner' && <SidebarItem icon={Settings} label={t.projectSettings} active={activePath === '/project-settings'} expanded={isSidebarOpen} onClick={() => handleNav('/project-settings')} />}
                         </section>
                     ) : isSidebarOpen && !loading && !error && (
-                        <p className="px-3 pt-5 text-xs leading-relaxed text-muted-foreground">{lang === 'ko' ? '프로젝트를 선택하면 실험과 도구가 표시됩니다.' : 'Choose a project to open its experiments and tools.'}</p>
+                        <p className="shrink-0 px-3 pt-5 text-xs leading-relaxed text-muted-foreground">{lang === 'ko' ? '프로젝트를 선택하면 실험과 도구가 표시됩니다.' : 'Choose a project to open its experiments and tools.'}</p>
                     )}
                 </nav>
 
@@ -333,7 +369,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
             <main className={cn("flex-1 flex flex-col min-w-0 min-h-screen transition-all duration-300", isSidebarOpen ? "lg:pl-64" : "lg:pl-20")}>
                 <header className="flex items-center justify-between h-16 px-4 md:px-8 border-b dark:border-slate-800 bg-card sticky top-0 z-30">
                     <div className="flex items-center gap-4">
-                        <Button variant="ghost" size="icon" onClick={() => setSidebarOpen(!isSidebarOpen)} className="lg:hidden rounded-lg text-muted-foreground" aria-label="Open sidebar menu">
+                        <Button ref={sidebarMenuRef} variant="ghost" size="icon" onClick={() => setSidebarOpen(!isSidebarOpen)} className="lg:hidden rounded-lg text-muted-foreground" aria-label="Open sidebar menu">
                             <Menu size={20} />
                         </Button>
                         <h2 className="hidden min-w-0 text-sm font-semibold text-muted-foreground sm:block">

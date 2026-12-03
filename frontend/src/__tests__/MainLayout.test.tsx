@@ -186,17 +186,20 @@ describe('MainLayout Component', () => {
     renderMainLayout(['/projects']);
     fireEvent.click(screen.getByRole('button', { name: '새 프로젝트' }));
     expect(mockedUseNavigate).toHaveBeenLastCalledWith('/projects?create=1');
+    fireEvent.click(screen.getByRole('button', { name: /^프로젝트 전환:/ }));
     fireEvent.click(screen.getByRole('button', { name: '프로젝트 목록' }));
     expect(mockedUseNavigate).toHaveBeenLastCalledWith('/projects');
     expect(setCurrentProjectId).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: '실험 관리' })).not.toBeInTheDocument();
   });
 
-  it('switches directly through visible project links while retaining the current tool', () => {
+  it('opens the project switcher and retains the current tool on selection', () => {
     const setCurrentProjectId = vi.fn();
     const projects = [{ id: 'alpha', name: 'Alpha', project_type: 'ab_test' as const, created_at: '' }, { id: 'beta', name: 'Beta', project_type: 'ab_test' as const, created_at: '' }];
     vi.mocked(useProject).mockReturnValue({ ...defaultProjectContext, projects, currentProjectId: 'alpha', currentProject: projects[0], setCurrentProjectId });
     renderMainLayout(['/feature-flags']);
+    expect(screen.queryByRole('group', { name: '프로젝트 빠른 전환' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^프로젝트 전환:/ }));
     expect(screen.getByRole('button', { name: 'Alpha' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: 'Beta' })).toBeVisible();
     expect(screen.queryByRole('menuitemradio')).not.toBeInTheDocument();
@@ -218,6 +221,7 @@ describe('MainLayout Component', () => {
     window.innerWidth = 375;
     renderMainLayout();
     fireEvent.click(screen.getByRole('button', { name: 'Open sidebar menu' }));
+    fireEvent.click(screen.getByRole('button', { name: /^프로젝트 전환:/ }));
     fireEvent.click(screen.getByRole('button', { name: '프로젝트 목록' }));
     expect(mockedUseNavigate).toHaveBeenLastCalledWith('/projects');
     expect(screen.getByRole('complementary')).toHaveClass('-translate-x-full');
@@ -248,10 +252,14 @@ it.each([375, 1024])('leaves the previous experiment detail when switching proje
   vi.mocked(useProject).mockReturnValue({ projects, loading: false, error: false, currentProjectId: 'alpha', currentProject: projects[0], setCurrentProjectId, reloadProjects: vi.fn() });
   render(<MemoryRouter initialEntries={['/experiments/alpha-experiment']}><MainLayout lang="en" setLang={() => {}} backendStatus="Online">Workspace</MainLayout></MemoryRouter>);
   if (width < 1024) fireEvent.click(screen.getByRole('button', { name: 'Open sidebar menu' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Switch project:/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Beta' }));
   expect(setCurrentProjectId).toHaveBeenLastCalledWith('beta');
   expect(mockedUseNavigate).toHaveBeenLastCalledWith('/experiments');
-  if (width < 1024) expect(screen.getByRole('complementary')).toHaveClass('-translate-x-full');
+  if (width < 1024) {
+    expect(screen.getByRole('complementary')).toHaveClass('-translate-x-full');
+    expect(screen.getByRole('button', { name: 'Open sidebar menu' })).toHaveFocus();
+  }
   cleanup();
 });
 
@@ -357,12 +365,13 @@ it.each(['viewer', 'editor', 'owner'] as const)('shows only project tools availa
   cleanup();
 });
 
-it('keeps shortcuts bounded and includes the active project beyond the first five', () => {
+it('renders all projects and keeps the selected project beyond the first five accessible', () => {
   const projects = Array.from({ length: 20 }, (_, i) => ({ id: 'p'+i, name: 'Project '+i, project_type: 'ab_test' as const, created_at: '' }));
   vi.mocked(useProject).mockReturnValue({ projects, loading: false, error: false, currentProjectId: 'p19', currentProject: projects[19], setCurrentProjectId: vi.fn(), reloadProjects: vi.fn() });
   render(<MemoryRouter initialEntries={['/experiments']}><MainLayout lang="en" setLang={() => {}} backendStatus="Online">Workspace</MainLayout></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: /^Switch project:/ }));
   const list = screen.getByRole('region', { name: 'Project list' });
-  expect(within(list).getAllByRole('button', { name: /^Project [0-9]+$/ })).toHaveLength(5);
+  expect(within(list).getAllByRole('button', { name: /^Project [0-9]+$/ })).toHaveLength(20);
   expect(within(list).getByRole('button', { name: 'Project 19' })).toHaveAttribute('aria-pressed', 'true');
   expect(within(list).getByRole('button', { name: 'View all 20' })).toBeInTheDocument();
   cleanup();
@@ -373,6 +382,7 @@ it('leaves owner settings when selecting a viewer project', () => {
   const select = vi.fn();
   vi.mocked(useProject).mockReturnValue({ projects, loading: false, error: false, currentProjectId: 'alpha', currentProject: projects[0], setCurrentProjectId: select, reloadProjects: vi.fn() });
   render(<MemoryRouter initialEntries={['/project-settings']}><MainLayout lang="en" setLang={() => {}} backendStatus="Online">Workspace</MainLayout></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: /^Switch project:/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Beta' }));
   expect(select).toHaveBeenCalledWith('beta');
   expect(mockedUseNavigate).toHaveBeenLastCalledWith('/experiments');
@@ -389,5 +399,47 @@ it.each(['ko', 'en'] as const)('announces new-tab guide and introduction links i
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     expect(link).toHaveAccessibleDescription(lang === 'ko' ? '새 탭에서 열립니다.' : 'Opens in a new tab.');
   }
+  cleanup();
+});
+
+
+it.each(['ko', 'en'] as const)('filters projects and restores focus when dismissed in %s', lang => {
+  window.innerWidth = 1280;
+  const projects = [{ id: 'alpha', name: 'Alpha 프로젝트', project_type: 'ab_test' as const, created_at: '' }, { id: 'beta', name: 'Beta', project_type: 'ab_test' as const, created_at: '' }];
+  vi.mocked(useProject).mockReturnValue({ projects, loading: false, error: false, currentProjectId: 'alpha', currentProject: projects[0], setCurrentProjectId: vi.fn(), reloadProjects: vi.fn() });
+  render(<MemoryRouter initialEntries={['/experiments']}><MainLayout lang={lang} setLang={() => {}} backendStatus="Online">Workspace</MainLayout></MemoryRouter>);
+  const trigger = screen.getByRole('button', { name: lang === 'ko' ? /^프로젝트 전환:/ : /^Switch project:/ });
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(trigger);
+  const search = screen.getByRole('searchbox', { name: lang === 'ko' ? '프로젝트 검색' : 'Search projects' });
+  expect(search).toHaveFocus();
+  fireEvent.change(search, { target: { value: ' ALPHA ' } });
+  expect(screen.getByRole('button', { name: 'Alpha 프로젝트' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Beta' })).not.toBeInTheDocument();
+  fireEvent.change(search, { target: { value: 'missing' } });
+  expect(screen.getByRole('status')).toHaveTextContent(lang === 'ko' ? '검색 결과가 없습니다.' : 'No matching projects.');
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(trigger).toHaveFocus();
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(trigger);
+  expect(screen.getByRole('searchbox')).toHaveValue('');
+  fireEvent.click(screen.getByRole('button', { name: 'Beta' }));
+  expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  cleanup();
+});
+
+it.each(['loading', 'error', 'empty'] as const)('keeps project recovery and management available in %s state', state => {
+  window.innerWidth = 1280;
+  const reloadProjects = vi.fn();
+  vi.mocked(useProject).mockReturnValue({ projects: [], loading: state === 'loading', error: state === 'error', currentProjectId: null, currentProject: null, setCurrentProjectId: vi.fn(), reloadProjects });
+  render(<MemoryRouter initialEntries={['/projects']}><MainLayout lang="en" setLang={() => {}} backendStatus="Online">Workspace</MainLayout></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: /^Switch project:/ }));
+  if (state === 'error') {
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading projects' }));
+    expect(reloadProjects).toHaveBeenCalledOnce();
+  } else expect(screen.getByRole('status')).toHaveTextContent(state === 'loading' ? 'Loading...' : 'No projects yet.');
+  fireEvent.click(screen.getByRole('button', { name: /^Project list$/ }));
+  expect(mockedUseNavigate).toHaveBeenLastCalledWith('/projects');
   cleanup();
 });

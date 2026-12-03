@@ -117,6 +117,7 @@ describe('ProjectSettings + ProjectProvider + MainLayout integration', () => {
     expect(getCtx().loading).toBe(false);
     expect(screen.getByText(confirmation, { exact: true })).toBeVisible();
     expect(input).toHaveValue(updated.base_url);
+    fireEvent.click(screen.getByRole('button', { name: /^(Switch project:|프로젝트 전환:)/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Beta App' }));
     expect(screen.queryByText(confirmation, { exact: true })).not.toBeInTheDocument();
   });
@@ -182,6 +183,7 @@ describe('ProjectSettings + ProjectProvider + MainLayout integration', () => {
       expect(getCtx().currentProjectId).toBeNull();
       expect(getCtx().currentProject).toBeNull();
 
+      fireEvent.click(screen.getByRole('button', { name: /^(Switch project:|프로젝트 전환:)/ }));
       const retryBtn = screen.getByRole('button', {
         name: lang === 'ko' ? '프로젝트 다시 불러오기' : 'Retry loading projects',
       });
@@ -244,6 +246,7 @@ describe('ProjectSettings + ProjectProvider + MainLayout integration', () => {
 
     await waitFor(() => expect(projectApi.delete).toHaveBeenCalledWith('alpha'));
 
+    fireEvent.click(screen.getByRole('button', { name: /^(Switch project:|프로젝트 전환:)/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Beta App' }));
 
     expect(getCtx().currentProjectId).toBe('beta');
