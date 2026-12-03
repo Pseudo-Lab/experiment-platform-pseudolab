@@ -771,7 +771,7 @@ export interface AdminAccount {
 }
 
 export interface AdminOverview {
-  daily: { date: string; accounts: number; projects: number; experiments: number }[];
+  daily: { date: string; accounts: number; cumulative_accounts: number; projects: number; experiments: number }[];
   accounts: number;
   projects: number;
   experiments: number;

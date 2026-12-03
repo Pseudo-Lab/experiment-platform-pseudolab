@@ -109,7 +109,7 @@ function UsageDashboard({ lang }: { lang: Lang }) {
             {'recent' in metric && <div className="text-xs text-muted-foreground sm:text-sm">{t.recent} · {data[metric.recent].toLocaleString(lang)}</div>}
           </Link>)}
         </div>
-          {data.daily?.length ? <UsageTrend daily={data.daily} lang={lang} /> :
+          {data.daily?.length && data.daily.every(day => Number.isInteger(day.cumulative_accounts)) ? <UsageTrend daily={data.daily} lang={lang} /> :
             <p role="status" className="text-sm text-muted-foreground">{lang === 'ko' ? '일별 집계를 불러올 수 없습니다.' : 'Daily counts are unavailable.'}</p>}
         </>}
     </section>

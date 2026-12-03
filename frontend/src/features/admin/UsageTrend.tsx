@@ -3,15 +3,15 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 import { Button } from '../../components/ui/button';
 import type { AdminOverview } from '../../services/api';
 
-const metrics = ['accounts', 'projects', 'experiments'] as const;
+const metrics = ['cumulative_accounts', 'projects', 'experiments'] as const;
 const copy = {
-  ko: { title: '일별 신규 추이', metricChoice: '그래프에 표시할 지표', accounts: '신규 가입자', projects: '새 프로젝트', experiments: '새 실험', table: '일별 수치 보기', date: '날짜', empty: '이 기간에는 신규 기록이 없습니다.' },
-  en: { title: 'Daily growth', metricChoice: 'Chart metric', accounts: 'New users', projects: 'New projects', experiments: 'New experiments', table: 'View daily counts', date: 'Date', empty: 'No new records in this period.' },
+  ko: { title: '일별 추이', metricChoice: '그래프에 표시할 지표', cumulative_accounts: '누적 가입자', projects: '새 프로젝트', experiments: '새 실험', table: '일별 수치 보기', date: '날짜', noUsers: '등록된 가입자가 없습니다.', empty: '이 기간에는 신규 기록이 없습니다.' },
+  en: { title: 'Daily trends', metricChoice: 'Chart metric', cumulative_accounts: 'Total users', projects: 'New projects', experiments: 'New experiments', table: 'View daily counts', date: 'Date', noUsers: 'No registered users.', empty: 'No new records in this period.' },
 };
 
 export function UsageTrend({ daily, lang }: { daily: AdminOverview['daily']; lang: 'ko' | 'en' }) {
   const t = copy[lang];
-  const [metric, setMetric] = useState<typeof metrics[number]>('accounts');
+  const [metric, setMetric] = useState<typeof metrics[number]>('cumulative_accounts');
   const tooltipTrigger = window.matchMedia?.('(hover: none)').matches ? 'click' : 'hover';
   const axisNumbers = new Intl.NumberFormat(lang, { notation: 'compact' });
   const max = Math.max(1, ...daily.map(day => day[metric]));
@@ -38,7 +38,7 @@ export function UsageTrend({ daily, lang }: { daily: AdminOverview['daily']; lan
         </LineChart>
       </ResponsiveContainer>
     </div>
-    {!daily.some(day => day[metric] > 0) && <p role="status" className="text-sm text-muted-foreground">{t.empty}</p>}
+    {!daily.some(day => day[metric] > 0) && <p role="status" className="text-sm text-muted-foreground">{metric === 'cumulative_accounts' ? t.noUsers : t.empty}</p>}
     <details className="border-t pt-2">
       <summary className="w-fit min-h-11 cursor-pointer rounded-sm py-2.5 text-sm font-medium">{t.table}</summary>
       <div className="overflow-x-auto">

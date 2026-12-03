@@ -6,7 +6,7 @@ Last-Validated: 2026-12-04
 
 ## Current monitoring dashboard
 
-The service operator opens `/admin` to monitor registered users, projects, experiments and currently running experiments. Each card opens its read-only list. The daily line chart marks each observed daily count and switches between new users, projects and experiments. The 30-day range starts at midnight in Korea Standard Time (UTC+09:00) 29 days before today. The three recent counts equal the sum of their chart values. Days with no creations show zero. The numbers use existing creation timestamps, so deleting a record removes it from these figures.
+The service operator opens `/admin` to monitor registered users, projects, experiments and currently running experiments. Each card opens its read-only list. The default line shows how many currently registered accounts had signed up by each date, including those created before the displayed period. The other two lines show projects and experiments created per day. The 30-day range starts at midnight in Korea Standard Time (UTC+09:00) 29 days before today. The cards still show new records during that period. With no new registrations, the account line stays flat. The numbers use existing creation timestamps, so deleting a record removes it from these figures.
 
 The operator-only `GET /api/v1/admin/overview` returns aggregate counts and daily buckets. The protected accounts and feedback routes still provide account membership lookup and issue handling. A Google operator opens their own projects through the ordinary membership-scoped platform.
 
