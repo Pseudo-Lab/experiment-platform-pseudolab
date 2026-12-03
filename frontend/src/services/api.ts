@@ -770,7 +770,23 @@ export interface AdminAccount {
   shared_projects: number;
 }
 
+export interface AdminOverview {
+  daily: { date: string; accounts: number; projects: number; experiments: number }[];
+  accounts: number;
+  projects: number;
+  experiments: number;
+  running_experiments: number;
+  new_accounts: number;
+  new_projects: number;
+  new_experiments: number;
+}
+
 export const adminApi = {
+  overview: async (): Promise<AdminOverview> => {
+    const response = await apiFetch(`${AUTH_API_BASE_URL}/admin/overview`);
+    if (!response.ok) throw new Error('Could not load operations overview');
+    return response.json();
+  },
   projects: async (): Promise<AdminProject[]> => {
     const response = await apiFetch(`${AUTH_API_BASE_URL}/admin/projects`);
     if (!response.ok) throw new Error("Could not load operations projects");

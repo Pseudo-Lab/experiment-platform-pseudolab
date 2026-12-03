@@ -1,31 +1,20 @@
 Status: draft
 Owner: soo
-Last-Validated: 2026-12-02
+Last-Validated: 2026-12-04
 
 # Separate Iterglow operations from the member workspace
 
-Local candidate on `feat/admin-console-20261201`, based on `4c1654f`. No new account, role grant, database migration, production access or deployment. This current handoff supersedes the earlier phase-1 limitation that legacy administrator screens had no operations replacement.
+## Current monitoring dashboard
 
-## Behavior and access
+The service operator opens `/admin` to monitor registered users, projects, experiments and currently running experiments. Each card opens its read-only list. The daily line chart marks each observed daily count and switches between new users, projects and experiments. The 30-day range starts at midnight in Korea Standard Time (UTC+09:00) 29 days before today. The three recent counts equal the sum of their chart values. Days with no creations show zero. The numbers use existing creation timestamps, so deleting a record removes it from these figures.
 
-- The existing Google administrator opens `/admin` from the account menu. It provides searchable global experiment/project summaries, ownership and registered-account associations, read-only users and memberships, and existing feedback operations.
-- Names in the experiment/project tables open the protected `/admin/workspace` for experiment detail, results, collection health and decisions, or project settings and members. Its existing screens also provide Feature Flags, shared-segment controls, GitHub/Discord analytics, Placements and the bundled demo-app example. This preserves existing operator capabilities; account suspension/deletion and new role grants are not added.
-- Ordinary Google-account workspace screens/APIs continue to use actual project memberships, including for the administrator. Operations selection uses `operationsCurrentProjectId`, independently of ordinary `currentProjectId`. Validated summary deep links persist their selection; switching removes a stale `?project=` target.
-- The operations project directory labels access as **Operator**, not an assertion that the operator owns every project. Actual ownership is shown in the global summary and member list. Experiment registered-account identity resolves only an exact platform-account ID; legacy/manual identifiers are never inferred by email or project ownership.
-- Summary/account endpoints omit API credentials, Google subjects and sessions. They use strict storage reads and `no-store`. Project summaries do not inherit an owner `access_role`. User account counts match actual project membership rows.
-- Existing accountless password administrator APIs/UI remain compatible, subject to their existing enabled/disabled setting. Nothing enables password login or changes credentials. Accountless operators return to `/admin`, avoiding the member-workspace redirect loop.
+The operator-only `GET /api/v1/admin/overview` returns aggregate counts and daily buckets. The protected accounts and feedback routes still provide account membership lookup and issue handling. A Google operator opens their own projects through the ordinary membership-scoped platform.
 
-## Routing and SDK boundaries
+## Retired operations workspace
 
-`/admin/workspace` uses the native router basename. Entering/leaving this workspace uses document navigation so router and data API scope initialize together. Login/logout/session status always use the canonical authentication API. Safe login returns preserve query/hash, and non-administrators cannot restore an operations destination or issue management requests.
+Old `/admin/workspace/*` browser bookmarks take operators to the dashboard. Project and experiment names in global directories are read-only. The former management API aliases under `/api/v1/admin/workspace/*` are retired. Community analytics, placements and the demo previously available only through that interface have no entry in the new console. The ordinary project, SDK and feedback APIs retain their own access rules.
 
-Explicit existing management router aliases live at `/api/v1/admin/workspace/*`, protected by the operator gate. SDK aliases also run the existing credential and tenant-isolation checks: a demo key cannot address another project, and owned SDK events remain in their project-specific storage. Original public SDK contracts and the published SDK package are unchanged.
-
-The bundled operator example requires a same-origin API proxy, as provided by the production frontend and Vite `/api` proxy. A split-origin example configuration reports this requirement immediately rather than retrying unauthenticated requests. No cross-site cookie option or global fetch patch was added to the customer SDK.
-
-Feedback uses its explicit `/api/v1/admin/bug-reports/*` contract. The workspace does not alias feedback uploads or authentication routes. Feedback deep links preserve their report ID; private attachment URLs and legacy download behavior remain protected.
-
-## Validation and evidence
+## Validation of the previous workspace candidate
 
 Backend: 786 tests passed, including real middleware/SQLite regressions for operator/member/anonymous boundaries, SDK keys and cross-project writes, owned event storage, and preservation of ordinary account scope. Six existing deprecation warnings remain.
 
@@ -45,8 +34,6 @@ The final existing logs supersede the earlier test counts above: backend **810 p
 
 Evidence: `/home/ubuntu/.codex/reviews/iterglow-admin-security-20261202/`. The previous lead stopped after repeated response-policy errors; its records, patch and final verification checkpoint are preserved in `/home/ubuntu/.codex/handoffs/iterglow-lead-20261202/`. The current lead is session `01a23581-0802-73e3-ae69-6c8eba4195bd`.
 
-## Preview and release boundary
+## Monitoring dashboard preview
 
-Tailscale: `http://100.93.131.78:4296/admin`. Synthetic data only; no actual Google sign-in or production connection. User review and explicit release instruction remain before publication/main/GitOps deployment. Authorized release must verify actual Google sign-in, operator access and ordinary account scope against the live service.
-
-No remote branch exists for this task. Preserve the local branch/worktree and preview for review and follow-up; the completed independent review worker is stopped after its report is preserved.
+The review preview uses synthetic local data at `http://100.93.131.78:4298/admin`. Current verification evidence is in `/home/ubuntu/.codex/reviews/iterglow-workspace-retirement-20261203/`. Production publication requires separate approval.

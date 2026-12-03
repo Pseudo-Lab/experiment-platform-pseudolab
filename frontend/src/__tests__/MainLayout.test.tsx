@@ -338,7 +338,7 @@ it('blocks workspace content during loading and failure, keeping retries availab
   cleanup();
 });
 
-it.each(['/experiments', '/experiments/', '/api-key/', '/feature-flags/', '/placements/', '/project-settings/'])('sends a missing selection on %s to management without mounting a workspace', async path => {
+it.each(['/experiments', '/experiments/', '/api-key/', '/feature-flags/', '/project-settings/'])('sends a missing selection on %s to management without mounting a workspace', async path => {
   vi.mocked(useProject).mockReturnValue({ projects: [], loading: false, error: false, currentProjectId: null, currentProject: null, setCurrentProjectId: vi.fn(), reloadProjects: vi.fn() });
   render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/projects" element={<p>Choose workspace</p>} /><Route path="*" element={<MainLayout lang="en" setLang={() => {}} backendStatus="Online">Must not mount</MainLayout>} /></Routes></MemoryRouter>);
   expect(await screen.findByText('Choose workspace')).toBeVisible();

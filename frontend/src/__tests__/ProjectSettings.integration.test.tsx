@@ -65,7 +65,6 @@ function renderIntegration(lang: 'ko' | 'en' = 'en', initialPath = '/project-set
           backendStatus="Online"
           accountId="account-1"
           userLabel="Owner"
-          isAdmin={false}
         >
           <Routes>
             <Route path="/project-settings" element={<ProjectSettings lang={lang} />} />

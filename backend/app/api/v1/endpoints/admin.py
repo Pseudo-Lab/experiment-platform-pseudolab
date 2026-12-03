@@ -21,6 +21,109 @@ def require_operator(user=Depends(require_authenticated_user)):
 router = APIRouter(dependencies=[Depends(require_operator)])
 
 
+class DailyUsage(BaseModel):
+    date: str
+    accounts: int
+    projects: int
+    experiments: int
+
+
+class UsageOverview(BaseModel):
+    accounts: int
+    projects: int
+    experiments: int
+    running_experiments: int
+    new_accounts: int
+    new_projects: int
+    new_experiments: int
+    daily: List[DailyUsage]
+
+
+# SQLite rounds fractional seconds to milliseconds. Drop the fraction before parsing
+# ISO creation times so 23:59:59.999999 stays on its original KST date.
+_CREATED_SECOND = """unixepoch(CASE WHEN substr(stamp, 20, 1) = '.'
+    THEN substr(stamp, 1, 19) || ltrim(substr(stamp, 21), '0123456789')
+    ELSE stamp END)"""
+
+_OVERVIEW_SQL = f"""
+WITH RECURSIVE snap AS MATERIALIZED (
+    SELECT now_ts,
+           date(now_ts, 'unixepoch', '+9 hours') AS today,
+           unixepoch(now_ts, 'unixepoch', '+9 hours', 'start of day', '-29 days', '-9 hours') AS start_ts
+    FROM (SELECT unixepoch('now') AS now_ts)
+),
+acc AS MATERIALIZED (
+    SELECT CASE WHEN typeof(a.created_at) IN ('integer', 'real')
+                 AND a.created_at BETWEEN s.start_ts AND s.now_ts
+                THEN date(a.created_at, 'unixepoch', '+9 hours')
+           END AS day,
+           COUNT(*) AS cnt
+    FROM platform_account a
+    CROSS JOIN snap s
+    GROUP BY day
+),
+proj AS MATERIALIZED (
+    SELECT CASE WHEN ts BETWEEN s.start_ts AND s.now_ts
+                THEN date(ts, 'unixepoch', '+9 hours')
+           END AS day,
+           COUNT(*) AS cnt
+    FROM (SELECT {_CREATED_SECOND} AS ts FROM (SELECT trim(created_at) AS stamp FROM projects)) p
+    CROSS JOIN snap s
+    GROUP BY day
+),
+exp AS MATERIALIZED (
+    SELECT CASE WHEN ts BETWEEN s.start_ts AND s.now_ts
+                THEN date(ts, 'unixepoch', '+9 hours')
+           END AS day,
+           COUNT(*) AS cnt,
+           COUNT(*) FILTER (WHERE status = 'running') AS running_cnt
+    FROM (SELECT {_CREATED_SECOND} AS ts, status FROM (SELECT trim(created_at) AS stamp, status FROM experiments)) e
+    CROSS JOIN snap s
+    GROUP BY day
+),
+days(idx, day) AS (
+    SELECT 0, date(today, '-29 days') FROM snap
+    UNION ALL
+    SELECT idx + 1, date(day, '+1 day') FROM days WHERE idx < 29
+)
+SELECT 'summary' AS kind,
+       s.today AS date,
+       COALESCE((SELECT SUM(cnt) FROM acc), 0) AS accounts,
+       COALESCE((SELECT SUM(cnt) FROM proj), 0) AS projects,
+       COALESCE((SELECT SUM(cnt) FROM exp), 0) AS experiments,
+       COALESCE((SELECT SUM(running_cnt) FROM exp), 0) AS running_experiments,
+       COALESCE((SELECT SUM(cnt) FROM acc WHERE day IS NOT NULL), 0) AS new_accounts,
+       COALESCE((SELECT SUM(cnt) FROM proj WHERE day IS NOT NULL), 0) AS new_projects,
+       COALESCE((SELECT SUM(cnt) FROM exp WHERE day IS NOT NULL), 0) AS new_experiments
+FROM snap s
+UNION ALL
+SELECT 'day' AS kind,
+       d.day AS date,
+       COALESCE(a.cnt, 0) AS accounts,
+       COALESCE(p.cnt, 0) AS projects,
+       COALESCE(e.cnt, 0) AS experiments,
+       0 AS running_experiments,
+       0 AS new_accounts,
+       0 AS new_projects,
+       0 AS new_experiments
+FROM days d
+LEFT JOIN acc a ON a.day = d.day
+LEFT JOIN proj p ON p.day = d.day
+LEFT JOIN exp e ON e.day = d.day
+ORDER BY kind DESC, date ASC
+"""
+
+
+@router.get("/overview", response_model=UsageOverview)
+async def get_overview():
+    rows = await d1.security_query(_OVERVIEW_SQL)
+    summary = next((row for row in rows if row.get("kind") == "summary"), None)
+    daily = [DailyUsage(**row) for row in rows if row.get("kind") == "day"]
+    if summary is None or len(daily) != 30:
+        raise HTTPException(503, "Operations overview unavailable")
+    return UsageOverview(**summary, daily=daily)
+
+
 class ExperimentSummary(BaseModel):
     """Read-only table fields, without participant data or per-experiment readout queries."""
     id: str
