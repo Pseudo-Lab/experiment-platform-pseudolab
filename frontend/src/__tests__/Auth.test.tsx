@@ -36,6 +36,9 @@ it('restores a session and returns to the original protected route', async () =>
 
 it.each([
   ['/', '/'],
+  ['/admin', '/projects'],
+  ['/admin?view=accounts', '/projects'],
+  ['/admin/workspace/experiments/other?view=results', '/projects'],
   ['/experiments?view=results#conversions', '/experiments?view=results#conversions'],
   ['/projects#invite=synthetic-token', '/projects#invite=synthetic-token'],
   ['//evil.invalid', '/projects'],
@@ -205,7 +208,7 @@ it.each([true, false])('uses the same OAuth callback UI with is_admin=%s', async
     <Route path="/experiments" element={<span>Admin default</span>} />
     <Route path="/projects" element={<span>Member default</span>} />
   </Routes></AuthProvider></MemoryRouter>);
-  expect(await screen.findByText(isAdmin ? 'Admin default' : 'Member default')).toBeInTheDocument();
+  expect(await screen.findByText('Member default')).toBeInTheDocument();
 });
 
 it('keeps Google disabled on provider lookup failure without exposing password login', async () => {
@@ -237,4 +240,41 @@ it('restores an invitation fragment after Google sign-in without automatically a
     <Route path="/projects" element={<InvitationDestination />} />
   </Routes></AuthProvider></MemoryRouter>);
   expect(await screen.findByText('/projects#invite=synthetic-link-token')).toBeInTheDocument();
+});
+
+it('clears cached private identity before revalidating a BFCache restoration', async () => {
+  let finish!: (value: typeof anonymous) => void;
+  vi.mocked(authApi.me).mockResolvedValueOnce(authenticated)
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(<AuthProvider><SessionProbe /></AuthProvider>);
+  await screen.findByText('authenticated:admin');
+  act(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  expect(screen.getByText('loading:')).toBeInTheDocument();
+  expect(screen.queryByText('authenticated:admin')).not.toBeInTheDocument();
+  await act(async () => finish(anonymous));
+  expect(await screen.findByText('anonymous:')).toBeInTheDocument();
+  expect(authApi.me).toHaveBeenCalledTimes(2);
+});
+
+it('does not refresh identity for an ordinary non-cached pageshow', async () => {
+  vi.mocked(authApi.me).mockResolvedValue(authenticated);
+  render(<AuthProvider><SessionProbe /></AuthProvider>);
+  await screen.findByText('authenticated:admin');
+  act(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })));
+  expect(authApi.me).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('authenticated:admin')).toBeInTheDocument();
+});
+
+it('does not let a delayed cached-page refresh resurrect a logged-out session', async () => {
+  let finish!: (value: typeof authenticated) => void;
+  vi.mocked(authApi.me).mockResolvedValueOnce(authenticated)
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  vi.spyOn(authApi, 'logout').mockResolvedValue();
+  render(<AuthProvider><SessionProbe /></AuthProvider>);
+  await screen.findByText('authenticated:admin');
+  act(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+  await screen.findByText('anonymous:');
+  await act(async () => finish(authenticated));
+  expect(screen.getByText('anonymous:')).toBeInTheDocument();
 });

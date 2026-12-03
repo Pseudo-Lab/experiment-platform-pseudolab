@@ -1,22 +1,155 @@
-"""
-어드민 전용 엔드포인트.
-
-현재:
-  POST /admin/srm-check  — 전체 running A/B 실험 SRM 배치 검사
-"""
-from fastapi import APIRouter
-
+"""Installation operations: explicit global summaries and existing feedback actions."""
+from typing import List, Literal, Optional
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from pydantic import BaseModel
+from app.core.auth import require_authenticated_user
+from app.core.config import settings
+from app.db import d1
+from app.schemas.project import Project
+from app.schemas.experiment import ExperimentStatus
+from app.schemas.bug_report import BugReport, BugReportUpdate, BugStatus, CommentCreate
+from app.api.v1.endpoints import bug_reports
 from app.services.srm_monitor import srm_monitor
 
-router = APIRouter()
+
+def require_operator(user=Depends(require_authenticated_user)):
+    if not user.is_admin:
+        raise HTTPException(403, "Administrator required")
+    return user
+
+
+router = APIRouter(dependencies=[Depends(require_operator)])
+
+
+class ExperimentSummary(BaseModel):
+    """Read-only table fields, without participant data or per-experiment readout queries."""
+    id: str
+    name: str
+    project_id: str | None = None
+    product: str | None = None
+    status: ExperimentStatus
+    created_at: str
+    registrant_account_id: str | None = None
+    registrant_display_name: str | None = None
+    registrant_email: str | None = None
+    registrant_source: Literal["account", "legacy", "unknown"] = "unknown"
+
+
+class ProjectSummary(BaseModel):
+    id: str
+    name: str
+    base_url: str | None = None
+    project_type: Literal["ab_test", "quasi_experiment"]
+    created_at: str
+    owner_account_id: str | None = None
+    owner_display_name: str | None = None
+    owner_email: str | None = None
+
+
+class AccountSummary(BaseModel):
+    id: str
+    display_name: str | None = None
+    email: str | None = None
+    created_at: int
+    is_admin: bool
+    owned_projects: int
+    shared_projects: int
+
+
+@router.get("/projects", response_model=List[ProjectSummary])
+async def list_projects():
+    return await d1.security_query(
+        "SELECT p.id,p.name,p.base_url,p.project_type,p.created_at,o.account_id AS owner_account_id,"
+        "a.display_name AS owner_display_name,a.email AS owner_email FROM projects p "
+        "LEFT JOIN project_owner o ON o.project_id=p.id "
+        "LEFT JOIN platform_account_profile a ON a.account_id=o.account_id ORDER BY p.created_at DESC")
+
+
+@router.get("/experiments", response_model=List[ExperimentSummary])
+async def list_experiments(status: Optional[ExperimentStatus] = Query(None)):
+    sql = ("SELECT e.id,e.name,e.project_id,e.product,e.status,e.created_at,"
+           "a.id AS registrant_account_id,p.display_name AS registrant_display_name,p.email AS registrant_email,"
+           "CASE WHEN a.id IS NOT NULL THEN 'account' WHEN e.owner_id IS NOT NULL AND trim(e.owner_id)!='' "
+           "THEN 'legacy' ELSE 'unknown' END AS registrant_source "
+           "FROM experiments e LEFT JOIN platform_account a ON a.id=e.owner_id "
+           "LEFT JOIN platform_account_profile p ON p.account_id=a.id")
+    return await d1.security_query(sql + " WHERE e.status=? ORDER BY e.created_at DESC", [status]) if status else await d1.security_query(sql + " ORDER BY e.created_at DESC")
+
+
+_ACCOUNT_SUMMARY_SQL = (
+    "SELECT a.id,p.display_name,p.email,a.created_at,"
+    "COALESCE(c.owned_projects,0) AS owned_projects,COALESCE(c.shared_projects,0) AS shared_projects "
+    "FROM platform_account a LEFT JOIN platform_account_profile p ON p.account_id=a.id "
+    "LEFT JOIN (SELECT x.account_id,SUM(x.role='owner') AS owned_projects,SUM(x.role!='owner') AS shared_projects "
+    "FROM project_access x JOIN projects q ON q.id=x.project_id GROUP BY x.account_id) c ON c.account_id=a.id")
+
+
+@router.get("/accounts", response_model=List[AccountSummary])
+async def list_accounts():
+    rows = await d1.security_query(_ACCOUNT_SUMMARY_SQL + " ORDER BY a.created_at DESC,a.id")
+    for row in rows:
+        row["is_admin"] = bool(settings.ADMIN_ACCOUNT_ID and row["id"] == settings.ADMIN_ACCOUNT_ID)
+    return rows
+
+
+@router.get("/accounts/{account_id}", response_model=AccountSummary)
+async def get_account(account_id: str):
+    rows = await d1.security_query(_ACCOUNT_SUMMARY_SQL + " WHERE a.id=?", [account_id])
+    if not rows:
+        raise HTTPException(404, "Account not found")
+    rows[0]["is_admin"] = bool(settings.ADMIN_ACCOUNT_ID and rows[0]["id"] == settings.ADMIN_ACCOUNT_ID)
+    return rows[0]
+
+
+@router.get("/accounts/{account_id}/projects", response_model=List[Project])
+async def account_projects(account_id: str):
+    if not await d1.security_query("SELECT 1 FROM platform_account WHERE id=?", [account_id]):
+        raise HTTPException(404, "Account not found")
+    return await d1.security_query(
+        "SELECT p.id,p.name,p.base_url,p.project_type,p.created_at,a.role AS access_role "
+        "FROM projects p JOIN project_access a ON a.project_id=p.id WHERE a.account_id=? ORDER BY p.created_at DESC",
+        [account_id])
+
+
+def operations_urls(report: BugReport) -> BugReport:
+    # All service URLs are canonical same-origin paths; apply to every feedback response.
+    prefix = f"{settings.API_V1_STR}/bug-reports/"
+    return report.model_copy(update={"attachments": [a.model_copy(update={
+        "url": f"{settings.API_V1_STR}/admin/bug-reports/" + a.url[len(prefix):]
+    }) if a.url and a.url.startswith(prefix) else a for a in report.attachments]})
+
+
+@router.get("/bug-reports/", response_model=List[BugReport])
+async def list_feedback(status: Optional[BugStatus] = Query(None), user=Depends(require_operator)):
+    return [operations_urls(report) for report in await bug_reports.list_bug_reports(status, user)]
+
+
+@router.get("/bug-reports/attachments/{filename}")
+async def get_attachment(filename: str = Path(pattern=r"^[0-9a-f-]+\.(png|jpg)$"), user=Depends(require_operator)):
+    return await bug_reports.get_attachment(filename, user)
+
+
+@router.get("/bug-reports/{report_id}", response_model=BugReport)
+async def get_feedback(report_id: str, user=Depends(require_operator)):
+    return operations_urls(await bug_reports.get_bug_report(report_id, user))
+
+
+@router.patch("/bug-reports/{report_id}", response_model=BugReport)
+async def update_feedback(report_id: str, data: BugReportUpdate, user=Depends(require_operator)):
+    return operations_urls(await bug_reports.update_bug_report(report_id, data, user))
+
+
+@router.post("/bug-reports/{report_id}/comments", response_model=BugReport)
+async def comment_on_feedback(report_id: str, data: CommentCreate, user=Depends(require_operator)):
+    return operations_urls(await bug_reports.add_comment(report_id, data, user))
+
+
+# Upload/creation are intentionally absent: they belong to the normal feedback form.
+router.add_api_route("/bug-reports/{report_id}/legacy-attachments/{index}", bug_reports.legacy_attachment, methods=["GET"])
+router.add_api_route("/bug-reports/{report_id}", bug_reports.delete_bug_report, methods=["DELETE"], status_code=204)
 
 
 @router.post("/srm-check")
 async def run_srm_check():
-    """running 중인 모든 A/B 실험에 대해 SRM χ² 검정 실행.
-
-    - p < 0.001 이면 experiments.srm_flagged = 1
-    - 정상이면 0 으로 복구
-    - Cloudflare Workers Cron 또는 외부 스케줄러에서 호출
-    """
+    """Existing operations job; authentication and permissions remain mandatory."""
     return await srm_monitor.run()

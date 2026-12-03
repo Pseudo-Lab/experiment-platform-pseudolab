@@ -2,6 +2,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -44,6 +45,89 @@ def project(client, name):
     r = client.post('/api/v1/projects/', json={'id': name, 'name': name})
     assert r.status_code == 201, r.text
     return client.get(f'/api/v1/projects/{name}/api-key').json()['api_key']
+
+
+@pytest.mark.parametrize('method,path,body', [
+    ('GET', '/projects/', None), ('GET', '/experiments/', None),
+    ('GET', '/experiments/missing/result', None), ('GET', '/segments/', None),
+    ('GET', '/dashboard/github/overview', None), ('GET', '/placements/', None),
+    ('GET', '/sdk/demo-config', None), ('POST', '/decide', {'key': 'missing', 'user_id': 'qa'}),
+    ('POST', '/capture', {'event_type': 'view', 'user_id': 'qa'}),
+    ('POST', '/projects/', {'id': 'forbidden', 'name': 'Forbidden'}),
+])
+def test_operations_workspace_requires_operator_even_for_sdk_routes(clients, method, path, body):
+    a, _, _ = clients
+    anonymous = TestClient(app, base_url='https://testserver')
+    for client, expected in [(a, 403), (anonymous, 401)]:
+        response = client.request(method, '/api/v1/admin/workspace' + path, json=body)
+        assert response.status_code == expected, response.text
+        assert response.headers['cache-control'] == 'no-store'
+
+
+def test_operations_workspace_restores_legacy_features_without_normal_admin_bypass(clients, monkeypatch):
+    a, b, password_admin = clients
+    project(a, 'workspace-own')
+    foreign_key = project(b, 'workspace-other')
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    assert b.post('/api/v1/feature-flags/', json={
+        'flag_key': 'ops-flag', 'project_id': 'workspace-other', 'enabled': True,
+    }).status_code == 201
+    assert b.post('/api/v1/experiments/', json={
+        'id': 'ops-exp', 'name': 'Other experiment', 'project_id': 'workspace-other',
+        'flag_key': 'ops-flag', 'event_model': 'sdk_v1', 'primary_metric': 'purchase',
+    }).status_code == 201
+    base = '/api/v1/admin/workspace'
+    assert {p['id'] for p in a.get(base + '/projects/').json()} == {'workspace-own', 'workspace-other'}
+    assert a.get(base + '/projects/workspace-other').status_code == 200
+    assert a.get(base + '/projects/workspace-other/api-key').json()['api_key'] == foreign_key
+    for path in ['/experiments/ops-exp', '/experiments/ops-exp/result',
+                 '/experiments/ops-exp/decisions', '/segments/', '/placements/',
+                 '/dashboard/github/overview?window=7d', '/dashboard/discord/overview?window=7d']:
+        actual = a.get(base + path)
+        legacy = password_admin.get('/api/v1' + path)
+        assert actual.status_code == legacy.status_code == 200, (path, actual.text, legacy.text)
+    patched = a.patch(base + '/projects/workspace-other', json={'base_url': 'https://example.invalid'})
+    assert patched.status_code == 200
+    assert patched.json()['base_url'] == 'https://example.invalid'
+    assert a.get('/api/v1/projects/workspace-other').status_code == 404
+    assert [p['id'] for p in a.get('/api/v1/projects/').json()] == ['workspace-own']
+    assert a.get('/api/v1/experiments/ops-exp').status_code == 404
+    assert a.get('/api/v1/experiments/ops-exp/result').status_code == 403
+    assert a.post('/api/v1/decide', json={'key': 'ops-flag', 'user_id': 'qa'}).status_code == 401
+    assert a.post(base + '/decide', json={'key': 'ops-flag', 'user_id': 'qa'}).status_code == 404
+    assert a.post(base + '/decide', headers={'X-API-Key': foreign_key}, json={'key': 'ops-flag', 'user_id': 'qa'}).status_code == 200
+    assert a.get('/api/v1/auth/me').json()['user']['is_admin'] is True
+    assert a.get(base + '/auth/me').status_code == 404
+    assert a.post(base + '/bug-reports/upload', content=b'x' * (1024 * 1024 + 1)).status_code == 404
+    assert a.patch(base + '/projects/workspace-other', json={'base_url': 'https://evil.invalid'},
+                   headers={'Origin': 'https://evil.invalid'}).status_code == 403
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', '')
+    assert a.get(base + '/projects/').status_code == 403
+
+
+
+def test_operations_sdk_retains_tenant_guards_and_owned_event_storage(clients, mock_d1, monkeypatch):
+    a, b, recovery = clients
+    owned_key = project(b, 'private-sdk')
+    demo_key = project(recovery, 'legacy-demo')
+    assert b.post('/api/v1/feature-flags/', json={'flag_key': 'private-sdk-flag', 'project_id': 'private-sdk'}).status_code == 201
+    assert recovery.post('/api/v1/feature-flags/', json={'flag_key': 'demo-flag', 'project_id': 'legacy-demo'}).status_code == 201
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    base = '/api/v1/admin/workspace'
+    legacy_event = {'type': 'impression', 'key': 'private-sdk-flag', 'user_id': 'qa', 'variant': 'control'}
+    assert a.post(base + '/events', json=legacy_event).status_code == 401
+    assert a.post(base + '/events', headers={'X-API-Key': demo_key}, json=legacy_event).status_code == 404
+    forged = {'user_id': 'qa', 'event_name': 'purchase', 'properties': {'key': 'private-sdk-flag'}}
+    for path, payload in [('/capture', forged), ('/ingest/events', {'events': [forged]})]:
+        assert a.post(base + path, headers={'X-API-Key': demo_key}, json=payload).status_code == 404
+    assert a.post(base + '/decide', headers={'X-API-Key': demo_key}, json={'key': 'private-sdk-flag', 'user_id': 'qa'}).status_code == 404
+    assert a.post(base + '/decide', json={'key': 'demo-flag', 'user_id': 'qa'}).status_code == 200
+    assert a.post(base + '/events', headers={'X-API-Key': owned_key}, json=legacy_event).status_code == 202
+    assert mock_d1.execute('SELECT project_id FROM project_experiment_event').fetchall()[0][0] == 'private-sdk'
+    assert mock_d1.execute('SELECT COUNT(*) FROM experiment_event').fetchone()[0] == 0
+    assert mock_d1.execute('SELECT COUNT(*) FROM event_log').fetchone()[0] == 0
+    assert a.post('/api/v1/events', headers={'X-API-Key': owned_key}, json=legacy_event).status_code == 403
+    assert mock_d1.execute('SELECT COUNT(*) FROM project_experiment_event').fetchone()[0] == 1
 
 
 def test_accounts_projects_and_revocation(clients, mock_d1):
@@ -656,44 +740,69 @@ def test_canonical_start_behind_tls_terminating_proxy(clients, monkeypatch, forw
 
 def test_explicit_google_admin_scope_preserves_identity_and_owners(clients, monkeypatch, mock_d1):
     a, b, password_admin = clients
-    project(password_admin, 'existing-unowned')
-    project(b, 'other-owned')
-    for client, key, pid in [(password_admin, 'shared-flag', 'existing-unowned'), (b, 'member-flag', 'other-owned')]:
-        assert client.post('/api/v1/feature-flags/', json={'flag_key': key, 'project_id': pid, 'enabled': True}).status_code == 201
-        assert client.post('/api/v1/experiments/', json={'id': key, 'name': key, 'project_id': pid, 'flag_key': key}).status_code == 201
+    project(password_admin, 'legacy')
+    project(a, 'own')
+    project(b, 'other')
+    for c, key, pid in [(password_admin, 'legacy-flag', 'legacy'), (b, 'other-flag', 'other'), (a, 'own-flag', 'own')]:
+        assert c.post('/api/v1/feature-flags/', json={'flag_key': key, 'project_id': pid, 'enabled': True}).status_code == 201
+        assert c.post('/api/v1/experiments/', json={'id': key, 'name': key, 'project_id': pid, 'flag_key': key}).status_code == 201
+    mock_d1.execute("INSERT INTO project_member(project_id, account_id, role) VALUES ('other', 'a', 'viewer')")
+    mock_d1.commit()
     before = [tuple(r) for r in mock_d1.execute('SELECT * FROM project_owner')]
     monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
     me = a.get('/api/v1/auth/me').json()['user']
     assert me['is_admin'] is True and me['account_id'] == 'a'
-    assert {p['id'] for p in a.get('/api/v1/projects/').json()} == {'existing-unowned', 'other-owned'}
-    assert a.get('/api/v1/projects/existing-unowned/api-key').status_code == 200
-    assert a.get('/api/v1/projects/existing-unowned/sdk-status').status_code == 200
-    assert a.get('/api/v1/segments/').status_code == 200
-    assert {f['flag_key'] for f in a.get('/api/v1/feature-flags/').json()} == {'shared-flag', 'member-flag'}
-    assert {e['id'] for e in a.get('/api/v1/experiments/').json()} == {'shared-flag', 'member-flag'}
-    assert {e['id'] for e in b.get('/api/v1/experiments/').json()} == {'member-flag'}
-    made = a.post('/api/v1/experiments/', json={'id': 'admin-experiment', 'name': 'Admin', 'project_id': 'existing-unowned', 'owner_id': 'forged'})
-    assert made.status_code == 201 and made.json()['owner_id'] == 'a'
-    assert b.get('/api/v1/segments/').status_code == 403
+    assert {p['id']: p['access_role'] for p in a.get('/api/v1/projects/').json()} == {'own': 'owner', 'other': 'viewer'}
+    assert {e['id'] for e in a.get('/api/v1/experiments/').json()} == {'own-flag', 'other-flag'}
+    assert {f['flag_key'] for f in a.get('/api/v1/feature-flags/').json()} == {'own-flag', 'other-flag'}
+    for suffix in ['', '/api-key', '/sdk-status']:
+        assert a.get('/api/v1/projects/legacy' + suffix).status_code == 404
+    assert a.get('/api/v1/projects/other/api-key').status_code == 403
+    assert a.patch('/api/v1/experiments/other-flag', json={'name': 'forbidden'}).status_code == 403
+    assert a.delete('/api/v1/projects/legacy').status_code == 404
+    assert a.get('/api/v1/experiments/legacy-flag').status_code == 404
+    assert a.get('/api/v1/experiments/own-flag/result').status_code == 403
+    assert a.get('/api/v1/segments/').status_code == 403
+    r = a.get('/api/v1/admin/projects')
+    assert r.status_code == 200 and {p['id'] for p in r.json()} == {'own', 'other', 'legacy'}
+    assert all('api_key' not in p and 'access_role' not in p for p in r.json())
+    assert len(a.get('/api/v1/admin/experiments').json()) == 3
+    assert a.get('/api/v1/admin/experiments?status=running').json() == []
+    assert a.post('/api/v1/admin/projects', json={'name': 'forbidden'}).status_code == 405
     assert [tuple(r) for r in mock_d1.execute('SELECT * FROM project_owner')] == before
     project(a, 'admin-created')
     assert mock_d1.execute("SELECT account_id FROM project_owner WHERE project_id='admin-created'").fetchone()[0] == 'a'
-    assert b.get('/api/v1/projects/admin-created').status_code == 404
-    for project_id in ['existing-unowned', 'other-owned']:
-        assert a.post(f'/api/v1/projects/{project_id}/server-key').status_code == 200
-        assert a.delete(f'/api/v1/projects/{project_id}/server-key').status_code == 204
-    assert b.post('/api/v1/projects/existing-unowned/server-key').status_code == 404
-    assert b.delete('/api/v1/projects/existing-unowned').status_code == 404
-    project(password_admin, 'empty-shared')
-    assert a.delete('/api/v1/projects/empty-shared').status_code == 204
-    assert a.delete('/api/v1/projects/existing-unowned').status_code == 409
-    # Revoking the selected role affects existing sessions without erasing their identity.
     monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', None)
-    assert a.get('/api/v1/auth/me').json()['user'] == {
-        'username': 'user-a', 'account_id': 'a', 'is_admin': False, 'display_name': None, 'email': None,
-    }
-    assert a.get('/api/v1/projects/existing-unowned').status_code == 404
+    assert a.get('/api/v1/admin/projects').status_code == 403
+    assert a.get('/api/v1/auth/me').json()['user']['is_admin'] is False
     assert a.get('/api/v1/projects/admin-created').status_code == 200
+
+
+@pytest.mark.parametrize('path', ['/admin/projects', '/admin/projects/', '/admin/experiments', '/admin/bug-reports/', '/admin/bug-reports/missing', '/admin/srm-check'])
+def test_operations_api_rejects_members_and_anonymous(clients, path):
+    _, b, _ = clients
+    method = 'post' if path.endswith('srm-check') else 'get'
+    assert getattr(b, method)('/api/v1' + path, headers={'X-Role': 'admin'}).status_code == 403
+    anonymous = TestClient(app, base_url='https://testserver')
+    assert getattr(anonymous, method)('/api/v1' + path).status_code == 401
+
+
+def test_google_operator_feedback_uses_operations_scope_only(clients, monkeypatch):
+    a, b, _ = clients
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    r = b.post('/api/v1/bug-reports/', json={'title': 'Public feedback', 'description': 'Steps', 'category': 'functional', 'severity': 'minor'})
+    assert r.status_code == 201, r.text
+    rid = r.json()['id']
+    normal = '/api/v1/bug-reports/' + rid
+    operations = '/api/v1/admin/bug-reports/' + rid
+    assert a.patch(normal, json={'status': 'resolved'}).status_code == 403
+    assert a.delete(normal).status_code == 403
+    assert b.patch(operations, json={'status': 'resolved'}).status_code == 403
+    assert a.patch(operations, json={'status': 'resolved', 'severity': 'major'}).json()['status'] == 'resolved'
+    assert a.get('/api/v1/admin/bug-reports/?status=resolved').json()[0]['id'] == rid
+    assert a.post(operations + '/comments', json={'content': 'Done', 'author': 'forged'}).json()['comments'][0]['author'] == 'Administrator'
+    assert a.delete(operations).status_code == 204
+    assert a.get(operations).status_code == 404
 
 
 def test_google_admin_without_password_and_explicit_password_retirement(clients, monkeypatch):
@@ -706,7 +815,7 @@ def test_google_admin_without_password_and_explicit_password_retirement(clients,
     monkeypatch.setattr(settings, 'ADMIN_PASSWORD_HASH', None)
     monkeypatch.setattr(settings, 'ADMIN_USERNAME', None)
     assert a.get('/api/v1/projects/').status_code == 200
-    assert a.get('/api/v1/segments/').status_code == 200
+    assert a.get('/api/v1/admin/projects').status_code == 200
     assert b.get('/api/v1/projects/').status_code == 200
     assert b.get('/api/v1/segments/').status_code == 403
     token = a.cookies.get(settings.AUTH_COOKIE_NAME)
@@ -734,7 +843,7 @@ def test_incomplete_google_configuration_preserves_enabled_recovery(clients, mon
     monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
     monkeypatch.setattr(settings, 'PASSWORD_LOGIN_ENABLED', False)
     # Existing Google sessions remain usable during provider outage; fresh login fails closed.
-    assert a.get('/api/v1/segments/').status_code == 200
+    assert a.get('/api/v1/admin/projects').status_code == 200
     c = TestClient(app, base_url='https://testserver')
     assert c.get('/api/v1/projects/').status_code == 503
     assert c.get('/api/v1/auth/google/start', follow_redirects=False).status_code == 503
@@ -788,3 +897,227 @@ def test_google_admin_fails_closed_without_account_or_security_storage(clients, 
     mock_d1.execute("DELETE FROM platform_account WHERE id='a'")
     mock_d1.commit()
     assert a.get('/api/v1/projects/').status_code == 401
+
+
+def test_google_operator_sdk_routes_keep_member_credential_boundary(clients, monkeypatch):
+    a, b, _ = clients
+    foreign_key = project(b, 'sdk-foreign')
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    assert a.post('/api/v1/decide', json={'flag_key': 'x', 'user_id': 'visitor'}).status_code == 401
+    for path in ['/feature-flags/decide?flag_key=x&user_id=v', '/experiments/assignment?experiment_id=x&uid=v', '/experiments/x/assign/v']:
+        assert a.get('/api/v1' + path).status_code == 401
+    assert a.post('/api/v1/capture', headers={'X-API-Key': foreign_key}, json={'event_name': 'click', 'user_id': 'v'}).status_code == 403
+    assert a.get('/api/v1/auth/me').json()['user']['is_admin'] is True
+
+
+@pytest.mark.parametrize('path,fragment', [('/admin/projects', 'FROM projects p LEFT JOIN'), ('/admin/experiments', 'FROM experiments')])
+def test_operations_database_failure_is_not_empty_success(clients, monkeypatch, path, fragment):
+    from app.db import d1
+    from fastapi import HTTPException
+    a, _, _ = clients
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    original = d1.security_query
+    async def fail_summary(sql, params=None):
+        if fragment in sql:
+            raise HTTPException(503, 'Security storage unavailable')
+        return await original(sql, params)
+    monkeypatch.setattr(d1, 'security_query', fail_summary)
+    r = a.get('/api/v1' + path)
+    assert r.status_code == 503
+    assert r.headers['cache-control'] == 'no-store'
+
+
+def test_operations_owner_registrant_and_users_are_distinct_and_read_only(clients, monkeypatch, mock_d1):
+    a, b, password_admin = clients
+    project(a, 'ops-owned')
+    project(b, 'ops-other')
+    project(password_admin, 'ops-legacy')
+    mock_d1.execute("INSERT INTO platform_account VALUES ('no-profile','google-no-profile',1)")
+    mock_d1.execute("INSERT INTO projects(id,name,api_key) VALUES ('ops-no-profile','Unprofiled owner','synthetic-profile-key')")
+    mock_d1.execute("INSERT INTO project_owner(project_id,account_id) VALUES ('ops-no-profile','no-profile')")
+    mock_d1.execute("INSERT INTO platform_account_profile VALUES ('a','Same name','a@example.invalid',0)")
+    mock_d1.execute("INSERT INTO platform_account_profile VALUES ('b','Same name','b@example.invalid',0)")
+    mock_d1.execute("INSERT INTO project_member(project_id,account_id,role) VALUES ('ops-owned','b','editor')")
+    mock_d1.commit()
+    r = b.post('/api/v1/experiments/', json={'id': 'member-created', 'name': 'By editor', 'project_id': 'ops-owned', 'owner_id': 'a'})
+    assert r.status_code == 201 and r.json()['owner_id'] == 'b'
+    assert password_admin.post('/api/v1/experiments/', json={'id': 'legacy-created', 'name': 'Legacy', 'project_id': 'ops-legacy', 'owner_id': 'b@example.invalid'}).status_code == 201
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    projects = {p['id']: p for p in a.get('/api/v1/admin/projects').json()}
+    assert projects['ops-owned']['owner_email'] == 'a@example.invalid'
+    assert projects['ops-legacy']['owner_account_id'] is None
+    assert 'access_role' not in projects['ops-legacy']
+    assert projects['ops-no-profile']['owner_account_id'] == 'no-profile'
+    assert projects['ops-no-profile']['owner_email'] is None
+    experiments = {e['id']: e for e in a.get('/api/v1/admin/experiments').json()}
+    assert experiments['member-created']['registrant_email'] == 'b@example.invalid'
+    assert experiments['member-created']['registrant_account_id'] == 'b'
+    assert experiments['member-created']['registrant_source'] == 'account'
+    assert experiments['legacy-created']['registrant_source'] == 'legacy'
+    assert experiments['legacy-created']['registrant_account_id'] is None  # Never match a legacy string by email.
+    accounts = a.get('/api/v1/admin/accounts')
+    assert accounts.status_code == 200
+    users = {u['id']: u for u in accounts.json()}
+    assert set(users) == {'a', 'b', 'no-profile'}
+    assert users['a']['is_admin'] is True and users['b']['is_admin'] is False
+    assert users['a']['owned_projects'] == 1 and users['a']['shared_projects'] == 0
+    assert users['b']['owned_projects'] == 1 and users['b']['shared_projects'] == 1
+    assert users['no-profile']['display_name'] is None and users['no-profile']['email'] is None
+    assert all(set(u) == {'id','display_name','email','created_at','is_admin','owned_projects','shared_projects'} for u in users.values())
+    assert a.get('/api/v1/admin/accounts/b').json() == users['b']
+    memberships = a.get('/api/v1/admin/accounts/b/projects')
+    assert memberships.status_code == 200
+    assert {p['id']: p['access_role'] for p in memberships.json()} == {'ops-owned': 'editor', 'ops-other': 'owner'}
+    assert all('api_key' not in p for p in memberships.json())
+    assert a.post('/api/v1/admin/accounts').status_code == 405
+    assert a.get('/api/v1/admin/accounts/missing').status_code == 404
+    assert a.get('/api/v1/admin/accounts/missing/projects').status_code == 404
+    for method in ['post','patch','delete']:
+        assert getattr(a, method)('/api/v1/admin/accounts/b').status_code == 405
+    assert all(not any(k.startswith('registrant_') for k in e) for e in a.get('/api/v1/experiments/').json())
+    normal_project = a.get('/api/v1/projects/ops-owned').json()
+    assert not any(key.startswith('owner_') for key in normal_project)
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', None)
+    assert a.get('/api/v1/admin/accounts').status_code == 403
+
+
+@pytest.mark.parametrize('path', ['/admin/accounts', '/admin/accounts/a', '/admin/accounts/a/projects'])
+def test_operations_users_deny_members_anonymous_and_storage_failure(clients, monkeypatch, path):
+    from app.db import d1
+    from fastapi import HTTPException
+    a, b, _ = clients
+    assert b.get('/api/v1' + path).status_code == 403
+    assert TestClient(app, base_url='https://testserver').get('/api/v1' + path).status_code == 401
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    original = d1.security_query
+    async def unavailable(sql, params=None):
+        if 'FROM platform_account a LEFT JOIN platform_account_profile' in sql or 'FROM projects p JOIN project_access' in sql:
+            raise HTTPException(503, 'Security storage unavailable')
+        return await original(sql, params)
+    monkeypatch.setattr(d1, 'security_query', unavailable)
+    response = a.get('/api/v1' + path)
+    assert response.status_code == 503
+    assert response.headers['cache-control'] == 'no-store'
+
+
+
+def test_every_admin_operation_rejects_anonymous_and_forged_member_authority(clients, mock_d1):
+    member, _, _ = clients
+    key = project(member, 'security-probe')
+    anonymous = TestClient(app, base_url='https://testserver')
+    operations = [(method.upper(), re.sub(r"\{[^}]+\}", '0', path))
+                  for path, methods in app.openapi()['paths'].items()
+                  if path.startswith('/api/v1/admin/')
+                  for method in methods if method in {'get', 'post', 'put', 'patch', 'delete', 'head'}]
+    assert len(operations) >= 90  # Includes the complete workspace aliases, not just summary endpoints.
+    writes_before = mock_d1.total_changes
+    for client, expected in [(member, 403), (anonymous, 401)]:
+        for method, path in operations:
+            response = client.request(method, path, json={'is_admin': True, 'role': 'admin', 'account_id': 'a'}, headers={
+                'X-Admin': 'true', 'X-Account-ID': 'a', 'X-User-Role': 'admin',
+                'X-API-Key': key, 'Authorization': 'Bearer fake', 'Origin': 'https://testserver',
+            })
+            assert response.status_code == expected, (method, path, response.status_code, response.text)
+            assert response.headers['cache-control'] == 'no-store'
+            assert set(response.json()) == {'detail'}
+    assert mock_d1.total_changes == writes_before
+
+
+@pytest.mark.parametrize('path', [
+    '/api/v1/%61dmin/accounts', '/api/v1/admin%2Faccounts',
+    '/api/v1/admin//accounts', '/api/v1/admin/accounts/',
+    '/api/v1/admin/workspace/../accounts',
+    '/api/v1/admin/workspace/%2e%2e/accounts',
+    '/api/v1/admin%2fworkspace/projects/',
+    '/api/v1/admin/workspace/projects%2fsecurity-probe%2fapi-key',
+    '/api/v1//admin/accounts', '/api/v1/admin/workspace/experiments/%2e%2e/result',
+])
+def test_admin_path_encodings_do_not_bypass_member_authorization(clients, path):
+    member, _, _ = clients
+    response = member.get(path, follow_redirects=True)
+    assert response.status_code in {401, 403, 404}, (path, response.text)
+    assert response.headers['cache-control'] == 'no-store'
+
+
+@pytest.mark.parametrize('failure', ['expired', 'revoked', 'tampered', 'role_removed', 'recovery_disabled'])
+def test_admin_rechecks_session_and_role_on_every_request(clients, mock_d1, monkeypatch, failure):
+    operator, _, recovery = clients
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    client = recovery if failure == 'recovery_disabled' else operator
+    token = client.cookies.get(settings.AUTH_COOKIE_NAME)
+    url = '/api/v1/admin/accounts'
+    assert client.get(url).status_code == 200
+    if failure == 'expired':
+        mock_d1.execute('UPDATE platform_session SET expires_at=1 WHERE account_id=?', ['a'])
+    elif failure == 'revoked':
+        assert client.post('/api/v1/auth/logout').status_code == 200
+    elif failure == 'tampered':
+        token += '-forged'
+    elif failure == 'role_removed':
+        monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', None)
+    else:
+        monkeypatch.setattr(settings, 'PASSWORD_LOGIN_ENABLED', False)
+    replay = TestClient(app, base_url='https://testserver')
+    replay.cookies.set(settings.AUTH_COOKIE_NAME, token)
+    for path in ['/api/v1/admin/accounts', '/api/v1/admin/workspace/projects/']:
+        response = replay.get(path)
+        assert response.status_code == (403 if failure == 'role_removed' else 401)
+        assert response.headers['cache-control'] == 'no-store'
+
+
+@pytest.mark.parametrize('origin', ['https://attacker.invalid', 'null', 'https://testserver.attacker.invalid'])
+def test_admin_origin_checks_cover_mutations_and_private_reads(clients, monkeypatch, mock_d1, origin):
+    operator, _, _ = clients
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    writes_before = mock_d1.total_changes
+    for method, path, body in [
+        ('GET', '/api/v1/admin/accounts', None),
+        ('POST', '/api/v1/admin/srm-check', {}),
+        ('POST', '/api/v1/admin/workspace/projects/', {'id': 'should-not-exist', 'name': 'Blocked'}),
+        ('DELETE', '/api/v1/admin/bug-reports/anything', None),
+        ('PATCH', '/api/v1/admin/workspace/projects/anything', {'base_url': 'https://attacker.invalid'}),
+    ]:
+        response = operator.request(method, path, json=body, headers={'Origin': origin})
+        assert response.status_code == 403, (path, response.text)
+        assert response.headers['cache-control'] == 'no-store'
+    assert mock_d1.total_changes == writes_before
+
+
+def test_admin_identity_storage_failure_cannot_return_cached_authority(clients, monkeypatch):
+    from app.db import d1
+    from fastapi import HTTPException
+    operator, _, _ = clients
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    assert operator.get('/api/v1/admin/accounts').status_code == 200
+    async def unavailable(*args, **kwargs):
+        raise HTTPException(503, 'Credential storage unavailable')
+    monkeypatch.setattr(d1, 'security_query', unavailable)
+    for path in ['/api/v1/admin/accounts', '/api/v1/admin/workspace/projects/', '/api/v1/auth/me']:
+        response = operator.get(path)
+        assert response.status_code == 503
+        assert response.json() == {'detail': 'Credential storage unavailable'}
+        assert response.headers['cache-control'] == 'no-store'
+
+
+@pytest.mark.parametrize('site', [None, 'cross-site', 'same-site', 'none'])
+def test_ops_cookie_get_cannot_write_exposures_from_untrusted_navigation(clients, monkeypatch, mock_d1, site):
+    operator, _, recovery = clients
+    project(recovery, 'legacy-csrf')
+    assert recovery.post('/api/v1/feature-flags/', json={
+        'flag_key': 'csrf-flag', 'project_id': 'legacy-csrf', 'enabled': True,
+    }).status_code == 201
+    monkeypatch.setattr(settings, 'ADMIN_ACCOUNT_ID', 'a')
+    headers = {} if site is None else {'Sec-Fetch-Site': site}
+    path = '/api/v1/admin/workspace/feature-flags/decide?flag_key=csrf-flag&user_id=navigation'
+    before = mock_d1.total_changes
+    for blocked in [path, path.replace('/decide?', '/decide/?'),
+                    '/api/v1/admin/workspace/experiments/assignment?experiment_id=probe&uid=navigation',
+                    '/api/v1/admin/workspace/experiments/probe/assign/navigation/']:
+        response = operator.get(blocked, headers=headers)
+        assert response.status_code == 403, (blocked, response.text)
+        assert response.headers['cache-control'] == 'no-store'
+    assert mock_d1.total_changes == before
+    # The actual same-origin UI request still evaluates and records one exposure.
+    valid = operator.get(path, headers={'Sec-Fetch-Site': 'same-origin'})
+    assert valid.status_code == 200, valid.text
+    assert mock_d1.execute("SELECT COUNT(*) FROM feature_flag_exposure WHERE flag_key='csrf-flag'").fetchone()[0] == 1

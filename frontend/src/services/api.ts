@@ -1,4 +1,4 @@
-import { API_BASE_URL, apiFetch } from './http';
+import { API_BASE_URL, AUTH_API_BASE_URL, apiFetch } from './http';
 
 export type ExperimentStatus = 'draft' | 'running' | 'paused' | 'completed' | 'archived';
 
@@ -458,7 +458,7 @@ export const experimentApi = {
   },
 
   get: async (id: string): Promise<Experiment> => {
-    const response = await apiFetch(`${API_BASE_URL}/experiments/${id}`);
+    const response = await apiFetch(`${API_BASE_URL}/experiments/${encodeURIComponent(id)}`);
     if (!response.ok) throw new Error('Failed to fetch experiment');
     return response.json();
   },
@@ -474,7 +474,7 @@ export const experimentApi = {
   },
 
   update: async (id: string, data: ExperimentUpdate): Promise<Experiment> => {
-    const response = await apiFetch(`${API_BASE_URL}/experiments/${id}`, {
+    const response = await apiFetch(`${API_BASE_URL}/experiments/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
@@ -491,14 +491,14 @@ export const experimentApi = {
   },
 
   delete: async (id: string): Promise<void> => {
-    const response = await apiFetch(`${API_BASE_URL}/experiments/${id}`, {
+    const response = await apiFetch(`${API_BASE_URL}/experiments/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     if (!response.ok) throw new Error('Failed to delete experiment');
   },
 
   adoptWinner: async (id: string, variant: string): Promise<Experiment> => {
-    const response = await apiFetch(`${API_BASE_URL}/experiments/${id}/adopt-winner`, {
+    const response = await apiFetch(`${API_BASE_URL}/experiments/${encodeURIComponent(id)}/adopt-winner`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ variant }),
@@ -678,9 +678,9 @@ export interface BugReportCreate {
   attachment_keys: Attachment[];
 }
 
-export const bugReportApi = {
+function createFeedbackApi(baseUrl: string) { return {
   list: async (status?: BugStatus): Promise<BugReport[]> => {
-    const url = new URL(`${API_BASE_URL}/bug-reports/`, window.location.origin);
+    const url = new URL(`${baseUrl}/`, window.location.origin);
     if (status) url.searchParams.set('status', status);
     const response = await apiFetch(url.toString());
     if (!response.ok) throw new Error('Failed to fetch bug reports');
@@ -688,13 +688,13 @@ export const bugReportApi = {
   },
 
   get: async (id: string): Promise<BugReport> => {
-    const response = await apiFetch(`${API_BASE_URL}/bug-reports/${id}`);
+    const response = await apiFetch(`${baseUrl}/${encodeURIComponent(id)}`);
     if (!response.ok) throw new Error('Failed to fetch bug report');
     return response.json();
   },
 
   create: async (data: BugReportCreate): Promise<BugReport> => {
-    const response = await apiFetch(`${API_BASE_URL}/bug-reports/`, {
+    const response = await apiFetch(`${baseUrl}/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
@@ -704,7 +704,7 @@ export const bugReportApi = {
   },
 
   update: async (id: string, data: Partial<{ status: BugStatus; severity: BugSeverity; title: string; description: string }>): Promise<BugReport> => {
-    const response = await apiFetch(`${API_BASE_URL}/bug-reports/${id}`, {
+    const response = await apiFetch(`${baseUrl}/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
@@ -714,7 +714,7 @@ export const bugReportApi = {
   },
 
   addComment: async (id: string, content: string): Promise<BugReport> => {
-    const response = await apiFetch(`${API_BASE_URL}/bug-reports/${id}/comments`, {
+    const response = await apiFetch(`${baseUrl}/${encodeURIComponent(id)}/comments`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content }),
@@ -726,7 +726,7 @@ export const bugReportApi = {
   uploadAttachment: async (file: File): Promise<Attachment> => {
     const formData = new FormData();
     formData.append('file', file);
-    const response = await apiFetch(`${API_BASE_URL}/bug-reports/upload`, {
+    const response = await apiFetch(`${baseUrl}/upload`, {
       method: 'POST',
       body: formData,
     });
@@ -735,16 +735,72 @@ export const bugReportApi = {
   },
 
   delete: async (id: string): Promise<void> => {
-    const response = await apiFetch(`${API_BASE_URL}/bug-reports/${id}`, {
+    const response = await apiFetch(`${baseUrl}/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     if (!response.ok) throw new Error('Failed to delete bug report');
+  },
+}; }
+
+export const bugReportApi = createFeedbackApi(`${API_BASE_URL}/bug-reports`);
+const operationsFeedback = createFeedbackApi(`${AUTH_API_BASE_URL}/admin/bug-reports`);
+export const adminFeedbackApi = {
+  list: operationsFeedback.list, get: operationsFeedback.get, update: operationsFeedback.update,
+  delete: operationsFeedback.delete, addComment: operationsFeedback.addComment,
+};
+
+export interface AdminProject extends Omit<Project, 'access_role'> {
+  owner_account_id?: string | null;
+  owner_display_name?: string | null;
+  owner_email?: string | null;
+}
+export type AdminExperiment = Pick<Experiment, 'id' | 'name' | 'project_id' | 'product' | 'status' | 'created_at'> & {
+  registrant_source?: 'account' | 'legacy' | 'unknown';
+  registrant_account_id?: string | null;
+  registrant_display_name?: string | null;
+  registrant_email?: string | null;
+};
+export interface AdminAccount {
+  id: string;
+  display_name: string | null;
+  email: string | null;
+  created_at: number;
+  is_admin: boolean;
+  owned_projects: number;
+  shared_projects: number;
+}
+
+export const adminApi = {
+  projects: async (): Promise<AdminProject[]> => {
+    const response = await apiFetch(`${AUTH_API_BASE_URL}/admin/projects`);
+    if (!response.ok) throw new Error("Could not load operations projects");
+    return response.json();
+  },
+  experiments: async (): Promise<AdminExperiment[]> => {
+    const response = await apiFetch(`${AUTH_API_BASE_URL}/admin/experiments`);
+    if (!response.ok) throw new Error("Could not load operations experiments");
+    return response.json();
+  },
+  accounts: async (): Promise<AdminAccount[]> => {
+    const response = await apiFetch(`${AUTH_API_BASE_URL}/admin/accounts`);
+    if (!response.ok) throw new Error('Could not load operations accounts');
+    return response.json();
+  },
+  account: async (id: string): Promise<AdminAccount> => {
+    const response = await apiFetch(`${AUTH_API_BASE_URL}/admin/accounts/${encodeURIComponent(id)}`);
+    if (!response.ok) throw new Error('Could not load operations account');
+    return response.json();
+  },
+  accountProjects: async (id: string): Promise<Project[]> => {
+    const response = await apiFetch(`${AUTH_API_BASE_URL}/admin/accounts/${encodeURIComponent(id)}/projects`);
+    if (!response.ok) throw new Error('Could not load account projects');
+    return response.json();
   },
 };
 
 export const experimentResultApi = {
   getResult: async (id: string): Promise<ExperimentResult> => {
-    const res = await apiFetch(`${API_BASE_URL}/experiments/${id}/result`);
+    const res = await apiFetch(`${API_BASE_URL}/experiments/${encodeURIComponent(id)}/result`);
     if (!res.ok) throw new Error('Failed to fetch result');
     return res.json();
   },
@@ -770,7 +826,7 @@ export const decisionApi = {
     return res.json();
   },
   list: async (experimentId: string): Promise<Decision[]> => {
-    const res = await apiFetch(`${API_BASE_URL}/experiments/${experimentId}/decisions`);
+    const res = await apiFetch(`${API_BASE_URL}/experiments/${encodeURIComponent(experimentId)}/decisions`);
     if (!res.ok) throw new Error('Failed to fetch decisions');
     return res.json();
   },
@@ -784,7 +840,7 @@ export const decisionApi = {
     return res.json();
   },
   listNotes: async (experimentId: string): Promise<LearningNote[]> => {
-    const res = await apiFetch(`${API_BASE_URL}/experiments/${experimentId}/learning-notes`);
+    const res = await apiFetch(`${API_BASE_URL}/experiments/${encodeURIComponent(experimentId)}/learning-notes`);
     if (!res.ok) throw new Error('Failed to fetch notes');
     return res.json();
   },

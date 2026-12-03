@@ -1,4 +1,4 @@
-import { API_BASE_URL, apiFetch } from './http';
+import { AUTH_API_BASE_URL, apiFetch } from './http';
 
 export interface AuthUser {
   username: string;
@@ -15,13 +15,13 @@ export interface AuthStatus {
 
 export const authApi = {
   me: async (): Promise<AuthStatus> => {
-    const response = await apiFetch(`${API_BASE_URL}/auth/me`);
+    const response = await apiFetch(`${AUTH_API_BASE_URL}/auth/me`);
     if (!response.ok) return { authenticated: false, user: null };
     return response.json();
   },
 
   login: async (username: string, password: string): Promise<AuthStatus> => {
-    const response = await apiFetch(`${API_BASE_URL}/auth/login`, {
+    const response = await apiFetch(`${AUTH_API_BASE_URL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
@@ -33,7 +33,7 @@ export const authApi = {
   },
 
   logout: async (): Promise<void> => {
-    const response = await apiFetch(`${API_BASE_URL}/auth/logout`, { method: 'POST' });
+    const response = await apiFetch(`${AUTH_API_BASE_URL}/auth/logout`, { method: 'POST' });
     if (!response.ok) throw new Error('logout_failed');
   },
 };

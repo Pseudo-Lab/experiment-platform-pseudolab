@@ -1,4 +1,7 @@
-export const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || '/api/v1';
+import { operationsWorkspace, OPERATIONS_WORKSPACE_PATH } from '@/lib/operationsWorkspace';
+
+export const AUTH_API_BASE_URL = ((import.meta as any).env?.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '');
+export const API_BASE_URL = AUTH_API_BASE_URL + (operationsWorkspace ? OPERATIONS_WORKSPACE_PATH : '');
 
 let sessionVersion = 0;
 export function advanceSessionVersion() {
@@ -8,7 +11,7 @@ export function advanceSessionVersion() {
 export async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
   const requestSessionVersion = sessionVersion;
   const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
-  const apiBase = new URL(API_BASE_URL, window.location.href);
+  const apiBase = new URL(AUTH_API_BASE_URL, window.location.href);
   const authPath = `${apiBase.pathname.replace(/\/$/, '')}/auth/`;
   const isAuthRequest = url.origin === apiBase.origin
     && ['login', 'logout', 'me'].some(action => url.pathname.replace(/\/$/, '') === authPath + action);

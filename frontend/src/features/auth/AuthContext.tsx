@@ -21,28 +21,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    const restoreRevision = revision.current;
     const expireSession = () => {
       revision.current += 1;
       advanceSessionVersion();
       setUser(null);
       setState('anonymous');
     };
+    const restoreSession = () => {
+      const restoreRevision = revision.current;
+      return authApi.me()
+        .then((status) => {
+          if (cancelled || revision.current !== restoreRevision) return;
+          setUser(status.user);
+          setState(status.authenticated ? 'authenticated' : 'anonymous');
+        })
+        .catch(() => {
+          if (cancelled || revision.current !== restoreRevision) return;
+          setUser(null);
+          setState('anonymous');
+        });
+    };
+    const restoreCachedPage = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      // A restored document retains React state even after logout in another
+      // document. Unmount private views before rechecking current authority.
+      revision.current += 1;
+      advanceSessionVersion();
+      setUser(null);
+      setState('loading');
+      void restoreSession();
+    };
     window.addEventListener('auth:unauthorized', expireSession);
-    authApi.me()
-      .then((status) => {
-        if (cancelled || revision.current !== restoreRevision) return;
-        setUser(status.user);
-        setState(status.authenticated ? 'authenticated' : 'anonymous');
-      })
-      .catch(() => {
-        if (cancelled || revision.current !== restoreRevision) return;
-        setUser(null);
-        setState('anonymous');
-      });
+    window.addEventListener('pageshow', restoreCachedPage);
+    void restoreSession();
     return () => {
       cancelled = true;
       window.removeEventListener('auth:unauthorized', expireSession);
+      window.removeEventListener('pageshow', restoreCachedPage);
     };
   }, []);
 
