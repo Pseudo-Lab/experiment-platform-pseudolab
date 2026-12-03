@@ -17,7 +17,7 @@ const project = { id: 'private-project-id', name: 'Other project', project_type:
 const experiment = { id: 'private-experiment-id', name: 'Checkout experiment', project_id: project.id, status: 'running', created_at: '2026-12-01', updated_at: '2026-12-01' } as const;
 const daily = Array.from({ length: 30 }, (_, i) => ({
   date: new Date(Date.UTC(2026, 10, 4 + i)).toISOString().slice(0, 10),
-  accounts: i === 29 ? 3 : 0, projects: i === 28 ? 1 : 0, experiments: i === 27 ? 4 : 0,
+  accounts: i === 29 ? 3 : 0, cumulative_accounts: i === 29 ? 8 : 5, projects: i === 28 ? 1 : 0, experiments: i === 27 ? 4 : 0,
 }));
 const report = { id: 'feedback-id', title: 'Feedback to resolve', category: 'functional', status: 'reported', severity: 'minor', description: 'Steps', attachments: [], comments: [], created_at: '2026-12-01', updated_at: '2026-12-01' } as const;
 function show(path = '/admin?view=experiments', lang: 'ko' | 'en' = 'en', app = false) {
@@ -168,7 +168,7 @@ it('loads only aggregate counts on the landing page and opens the running subset
 
 it.each(['/admin', '/admin?view=overview'])('distinguishes unavailable data from zero activity and retries at %s', async path => {
   vi.mocked(adminApi.overview).mockRejectedValueOnce(new Error('private details')).mockResolvedValueOnce({
-    daily: daily.map(day => ({ ...day, accounts: 0, projects: 0, experiments: 0 })),
+    daily: daily.map(day => ({ ...day, accounts: 0, cumulative_accounts: 0, projects: 0, experiments: 0 })),
     accounts: 0, projects: 0, experiments: 0, running_experiments: 0, new_accounts: 0, new_projects: 0, new_experiments: 0,
   });
   show(path, 'ko');
@@ -181,10 +181,13 @@ it.each(['/admin', '/admin?view=overview'])('distinguishes unavailable data from
 
 it('opens old workspace bookmarks on the overview and switches the daily count series', async () => {
   show('/admin/workspace/project-settings?project=other');
-  await screen.findByRole('heading', { name: 'Daily growth' });
+  await screen.findByRole('heading', { name: 'Daily trends' });
   expect(screen.queryByRole('link', { name: /open operations workspace/i })).toBeNull();
   fireEvent.click(screen.getByText('View daily counts'));
-  expect(screen.getByRole('table', { name: 'New users (KST)' })).toHaveTextContent('2026-12-033');
+  const usersTable = screen.getByRole('table', { name: 'Total users (KST)' });
+  expect(usersTable).toHaveTextContent('2026-11-045');
+  expect(usersTable).toHaveTextContent('2026-12-025');
+  expect(usersTable).toHaveTextContent('2026-12-038');
   fireEvent.click(screen.getByRole('button', { name: 'New projects' }));
   expect(screen.getByRole('button', { name: 'New projects' })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('table', { name: 'New projects (KST)' })).toHaveTextContent('2026-12-021');
@@ -193,6 +196,6 @@ it('opens old workspace bookmarks on the overview and switches the daily count s
 
 it.each(['/placements', '/example/demo', '/metrics/github'])('sends retired tool bookmarks directly to the dashboard at %s', async path => {
   show(path, 'ko', true);
-  await screen.findByRole('heading', { name: '일별 신규 추이' });
+  await screen.findByRole('heading', { name: '일별 추이' });
   expect(projectApi.list).not.toHaveBeenCalled();
 });

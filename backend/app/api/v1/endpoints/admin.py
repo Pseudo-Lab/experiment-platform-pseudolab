@@ -24,6 +24,7 @@ router = APIRouter(dependencies=[Depends(require_operator)])
 class DailyUsage(BaseModel):
     date: str
     accounts: int
+    cumulative_accounts: int
     projects: int
     experiments: int
 
@@ -57,7 +58,9 @@ acc AS MATERIALIZED (
                  AND a.created_at BETWEEN s.start_ts AND s.now_ts
                 THEN date(a.created_at, 'unixepoch', '+9 hours')
            END AS day,
-           COUNT(*) AS cnt
+           COUNT(*) AS cnt,
+           COUNT(*) FILTER (WHERE typeof(a.created_at) IN ('integer', 'real')
+                              AND a.created_at < s.start_ts) AS before_period
     FROM platform_account a
     CROSS JOIN snap s
     GROUP BY day
@@ -88,6 +91,7 @@ days(idx, day) AS (
 )
 SELECT 'summary' AS kind,
        s.today AS date,
+       NULL AS cumulative_accounts,
        COALESCE((SELECT SUM(cnt) FROM acc), 0) AS accounts,
        COALESCE((SELECT SUM(cnt) FROM proj), 0) AS projects,
        COALESCE((SELECT SUM(cnt) FROM exp), 0) AS experiments,
@@ -99,6 +103,8 @@ FROM snap s
 UNION ALL
 SELECT 'day' AS kind,
        d.day AS date,
+       COALESCE((SELECT SUM(before_period) FROM acc), 0)
+         + SUM(COALESCE(a.cnt, 0)) OVER (ORDER BY d.day) AS cumulative_accounts,
        COALESCE(a.cnt, 0) AS accounts,
        COALESCE(p.cnt, 0) AS projects,
        COALESCE(e.cnt, 0) AS experiments,

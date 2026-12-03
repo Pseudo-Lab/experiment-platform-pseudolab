@@ -22,9 +22,13 @@ def _assert_daily_contract(payload: dict, expected_today: str | None = None):
     end = date.fromisoformat(dates[-1])
     assert dates == [(end - timedelta(days=29 - idx)).isoformat() for idx in range(30)]
     for entry in daily:
-        assert set(entry) == {"date", "accounts", "projects", "experiments"}
+        assert set(entry) == {"date", "accounts", "cumulative_accounts", "projects", "experiments"}
         for metric in ("accounts", "projects", "experiments"):
             assert type(entry[metric]) is int and entry[metric] >= 0
+
+    for previous, current in zip(daily, daily[1:]):
+        assert current["cumulative_accounts"] == previous["cumulative_accounts"] + current["accounts"]
+    assert daily[-1]["cumulative_accounts"] <= payload["accounts"]
 
     for metric in ("accounts", "projects", "experiments"):
         daily_sum = sum(entry[metric] for entry in daily)
@@ -51,7 +55,7 @@ def test_overview_daily_zero_fill_and_empty_storage_failure(clients, monkeypatch
     assert res.headers["cache-control"] == "no-store"
     data = res.json()
     _assert_daily_contract(data)
-    assert all(d["accounts"] == 0 and d["projects"] == 0 and d["experiments"] == 0 for d in data["daily"])
+    assert all(d["cumulative_accounts"] == 0 and d["accounts"] == 0 and d["projects"] == 0 and d["experiments"] == 0 for d in data["daily"])
 
     original = d1.security_query
 
@@ -93,6 +97,7 @@ def test_overview_daily_day_boundaries_totals_and_future_exclusions(clients, mon
             ("acc-now", "g4", now_epoch),
             ("acc-future-same-day", "g5", now_epoch + 1),
             ("acc-future-next-day", "g6", now_epoch + 86400),
+            ("acc-undated", "g7", "unknown"),
         ],
     )
     mock_d1.executemany(
@@ -122,7 +127,7 @@ def test_overview_daily_day_boundaries_totals_and_future_exclusions(clients, mon
 
     data = admin.get("/api/v1/admin/overview").json()
     _assert_daily_contract(data, expected_today="2026-12-04")
-    assert data["accounts"] == 6
+    assert data["accounts"] == 7
     assert data["projects"] == 8
     assert data["experiments"] == 5
     assert data["running_experiments"] == 3
@@ -131,12 +136,12 @@ def test_overview_daily_day_boundaries_totals_and_future_exclusions(clients, mon
     assert data["new_experiments"] == 2
 
     by_date = {row["date"]: row for row in data["daily"]}
-    assert by_date["2026-11-05"] == {"date": "2026-11-05", "accounts": 1, "projects": 1, "experiments": 0}
-    assert by_date["2026-11-06"] == {"date": "2026-11-06", "accounts": 0, "projects": 0, "experiments": 0}
-    assert by_date["2026-11-19"] == {"date": "2026-11-19", "accounts": 0, "projects": 0, "experiments": 1}
-    assert by_date["2026-11-20"] == {"date": "2026-11-20", "accounts": 1, "projects": 1, "experiments": 0}
-    assert by_date["2026-12-03"] == {"date": "2026-12-03", "accounts": 0, "projects": 1, "experiments": 0}
-    assert by_date["2026-12-04"] == {"date": "2026-12-04", "accounts": 1, "projects": 1, "experiments": 1}
+    assert by_date["2026-11-05"] == {"date": "2026-11-05", "cumulative_accounts": 2, "accounts": 1, "projects": 1, "experiments": 0}
+    assert by_date["2026-11-06"] == {"date": "2026-11-06", "cumulative_accounts": 2, "accounts": 0, "projects": 0, "experiments": 0}
+    assert by_date["2026-11-19"] == {"date": "2026-11-19", "cumulative_accounts": 2, "accounts": 0, "projects": 0, "experiments": 1}
+    assert by_date["2026-11-20"] == {"date": "2026-11-20", "cumulative_accounts": 3, "accounts": 1, "projects": 1, "experiments": 0}
+    assert by_date["2026-12-03"] == {"date": "2026-12-03", "cumulative_accounts": 3, "accounts": 0, "projects": 1, "experiments": 0}
+    assert by_date["2026-12-04"] == {"date": "2026-12-04", "cumulative_accounts": 4, "accounts": 1, "projects": 1, "experiments": 1}
 
 
 def test_overview_daily_midnight_rollover_and_single_scan_snapshot(clients, monkeypatch, mock_d1):
@@ -166,12 +171,15 @@ def test_overview_daily_midnight_rollover_and_single_scan_snapshot(clients, monk
     _assert_daily_contract(before, expected_today="2026-12-03")
     assert before["daily"][0]["accounts"] == 1
     assert before["daily"][-1]["accounts"] == 0
+    assert all(row["cumulative_accounts"] == 1 for row in before["daily"])
 
     frozen_now[0] = "2026-12-03 15:00:00"
     after = admin.get("/api/v1/admin/overview").json()
     _assert_daily_contract(after, expected_today="2026-12-04")
     assert after["daily"][0]["accounts"] == 0
     assert after["daily"][-1]["accounts"] == 1
+    assert after["daily"][0]["cumulative_accounts"] == 1
+    assert after["daily"][-1]["cumulative_accounts"] == 2
 
     assert len(captured_sqls) == 2
     plan_rows = [row[3] for row in mock_d1.execute(f"EXPLAIN QUERY PLAN {captured_sqls[0]}").fetchall()]
