@@ -1,7 +1,5 @@
-import { operationsWorkspace, OPERATIONS_WORKSPACE_PATH } from '@/lib/operationsWorkspace';
-
 export const AUTH_API_BASE_URL = ((import.meta as any).env?.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '');
-export const API_BASE_URL = AUTH_API_BASE_URL + (operationsWorkspace ? OPERATIONS_WORKSPACE_PATH : '');
+export const API_BASE_URL = AUTH_API_BASE_URL;
 
 let sessionVersion = 0;
 export function advanceSessionVersion() {

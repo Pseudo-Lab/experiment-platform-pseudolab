@@ -85,7 +85,7 @@ it('keeps the form on failure, closes it after a successful retry, and explicitl
   expect(screen.getByLabelText('프로젝트 이름')).toHaveValue('New App');
   fireEvent.click(screen.getByRole('button', { name: '생성' }));
   await waitFor(() => expect(selectMock).toHaveBeenCalledWith('new-app'));
-  expect(screen.getByTestId('location')).toHaveTextContent('/experiments');
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/experiments'));
 });
 
 it.each(['ko', 'en'] as const)('filters projects by name and ID, clears search, and omits inline sharing or delete admin actions in %s', async (lang) => {

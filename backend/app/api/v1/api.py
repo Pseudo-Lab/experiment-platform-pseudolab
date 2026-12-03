@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from app.api.v1.endpoints import (
     auth,
     status, experiments, dashboard, bug_reports,
@@ -28,26 +28,3 @@ api_router.include_router(experiment_placements.router,          prefix="/experi
 api_router.include_router(placements.router,                     prefix="/placements",      tags=["placements"])
 api_router.include_router(admin.router,                          prefix="/admin",           tags=["admin"])
 api_router.include_router(access.router,                         prefix="/access",          tags=["access"])
-
-# Existing management screens run under this protected namespace. Auth and feedback
-# keep their canonical routes; in particular this does not alias attachment uploads.
-operations_workspace = APIRouter(dependencies=[Depends(admin.require_operator)])
-for existing, prefix in (
-    (projects.router, "/projects"),
-    (experiments.router, "/experiments"),
-    (experiment_analytics.router, "/experiments"),
-    (visual_changes.experiment_router, "/experiments"),
-    (visual_changes.standalone_router, "/visual-changes"),
-    (dashboard.router, "/dashboard"),
-    (feature_flags.router, "/feature-flags"),
-    (segments.router, "/segments"),
-    (analytics.router, "/analytics"),
-    (decisions.router, ""),
-    (reflections.router, "/reflections"),
-    (experiment_placements.router, "/experiments"),
-    (placements.router, "/placements"),
-    (sdk.router, ""),
-    (events.router, ""),
-):
-    operations_workspace.include_router(existing, prefix=prefix)
-api_router.include_router(operations_workspace, prefix="/admin/workspace", tags=["operations-workspace"])

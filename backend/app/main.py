@@ -80,25 +80,7 @@ async def require_admin_session(request: Request, call_next):
         except HTTPException as exc:
             return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail},
                                 headers={"Cache-Control": "no-store"})
-    # Operations SDK previews retain the original credential/tenant checks, but
-    # remain private operator routes for authentication, Origin checks and caching.
-    workspace_prefix = f"{settings.API_V1_STR}/admin/workspace"
-    workspace_sdk = path.startswith(workspace_prefix + "/") and _is_public_api_path(
-        settings.API_V1_STR + path[len(workspace_prefix):], request.method
-    )
-    workspace_relative = path[len(workspace_prefix):].rstrip("/") if workspace_sdk else ""
-    cookie_get_write = workspace_sdk and request.method == "GET" and (
-        workspace_relative in {"/feature-flags/decide", "/experiments/assignment"}
-        or re.fullmatch(r"/experiments/[^/]+/assign/[^/]+", workspace_relative)
-    )
-    # Top-level cross-site GET navigation may carry a Lax session cookie without
-    # Origin. Only the same-origin UI may use cookie-only SDK GETs that write.
-    if (cookie_get_write and not request.headers.get("x-api-key")
-            and not request.headers.get("origin")
-            and request.headers.get("sec-fetch-site", "").lower() != "same-origin"):
-        return JSONResponse(status_code=403, content={"detail": "Same-origin SDK preview required"},
-                            headers={"Cache-Control": "no-store"})
-    if is_api and (public or workspace_sdk) and request.method != "OPTIONS":
+    if is_api and public and request.method != "OPTIONS":
         try:
             await enforce_sdk_scope(request)
         except HTTPException as exc:

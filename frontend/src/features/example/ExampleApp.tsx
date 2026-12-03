@@ -1,4 +1,3 @@
-import { operationsWorkspace } from '@/lib/operationsWorkspace'
 import { useEffect, useState } from 'react'
 import { Navigate, Routes, Route, useLocation } from 'react-router-dom'
 import { Layout } from './components/Layout'
@@ -24,7 +23,6 @@ function ExampleRedirect() {
 }
 
 export function ExampleApp({ lang }: Props) {
-  const needsProxy = operationsWorkspace && new URL(API_BASE_URL, window.location.href).origin !== window.location.origin
   useEffect(() => {
     initVisualEditor()
   }, [])
@@ -32,7 +30,6 @@ export function ExampleApp({ lang }: Props) {
   const [apiKey, setApiKey] = useState<string>()
   const [configError, setConfigError] = useState(false)
   useEffect(() => {
-    if (needsProxy) return
     const controller = new AbortController()
     const refresh = async () => {
       try {
@@ -56,9 +53,8 @@ export function ExampleApp({ lang }: Props) {
     void refresh()
     const timer = window.setInterval(() => { void refresh() }, 30_000)
     return () => { controller.abort(); window.clearInterval(timer) }
-  }, [needsProxy])
+  }, [])
 
-  if (needsProxy) return <div role="alert">{lang === 'ko' ? '운영 예제 앱은 플랫폼과 같은 출처의 API 프록시가 필요합니다. API 연결 주소를 확인해 주세요.' : 'The operations example needs an API proxy on the platform origin. Check the API connection URL.'}</div>
   if (configError) return <div role="alert">{lang === 'ko' ? '예제 설정을 불러오지 못했습니다. 잠시 후 다시 시도합니다.' : 'Unable to load demo settings. Retrying shortly.'}</div>
   if (!apiKey) return <div role="status">{lang === 'ko' ? '예제 설정을 불러오는 중입니다.' : 'Loading demo settings.'}</div>
 

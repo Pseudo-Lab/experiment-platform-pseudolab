@@ -6,7 +6,6 @@ import { Globe } from 'lucide-react';
 import { AUTH_API_BASE_URL, apiFetch } from '@/services/http';
 import { Button } from '@/components/ui/button';
 import { useAuth } from './AuthContext';
-import { isOperationsWorkspacePath } from '@/lib/operationsWorkspace';
 import { safeReturnPath } from '@/lib/returnPath';
 
 interface LoginPageProps {
@@ -33,9 +32,8 @@ export function LoginPage({ lang, setLang }: LoginPageProps) {
   useEffect(() => {
     if (state === 'authenticated') {
       try { sessionStorage.removeItem('oauthReturnPath'); } catch { /* Storage is optional. */ }
-      if (isOperationsWorkspacePath(nextPath.split(/[?#]/)[0])) window.location.replace(nextPath);
     }
-  }, [state, nextPath]);
+  }, [state]);
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [providersLoading, setProvidersLoading] = useState(true);
   useEffect(() => {
@@ -81,7 +79,7 @@ export function LoginPage({ lang, setLang }: LoginPageProps) {
   }[lang];
 
   if (state === 'authenticated') {
-    return isOperationsWorkspacePath(nextPath.split(/[?#]/)[0]) ? <p role="status">{lang === 'ko' ? '운영 작업공간으로 이동 중...' : 'Opening operations workspace...'}</p> : <Navigate to={nextPath} replace />;
+    return <Navigate to={nextPath} replace />;
   }
 
   return (

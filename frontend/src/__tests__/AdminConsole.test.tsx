@@ -8,21 +8,26 @@ const auth = vi.hoisted(() => ({ user: { username: 'operator', account_id: 'oper
 vi.mock('../features/auth/AuthContext', () => ({ AuthProvider: ({ children }: any) => children, useAuth: () => ({ state: 'authenticated', user: auth.user, logout: auth.logout }) }));
 vi.mock('../services/api', async importOriginal => {
   const original = await importOriginal<typeof import('../services/api')>();
-  return { ...original, adminApi: { projects: vi.fn(), experiments: vi.fn(), accounts: vi.fn(), account: vi.fn(), accountProjects: vi.fn() },
+  return { ...original, adminApi: { overview: vi.fn(), projects: vi.fn(), experiments: vi.fn(), accounts: vi.fn(), account: vi.fn(), accountProjects: vi.fn() },
     adminFeedbackApi: { list: vi.fn(), get: vi.fn(), update: vi.fn(), addComment: vi.fn(), delete: vi.fn() },
     bugReportApi: { ...original.bugReportApi, get: vi.fn(), update: vi.fn() },
     projectApi: { ...original.projectApi, list: vi.fn(), sdkStatus: vi.fn() } };
 });
 const project = { id: 'private-project-id', name: 'Other project', project_type: 'ab_test', created_at: '2026-12-01', access_role: 'owner' } as const;
 const experiment = { id: 'private-experiment-id', name: 'Checkout experiment', project_id: project.id, status: 'running', created_at: '2026-12-01', updated_at: '2026-12-01' } as const;
+const daily = Array.from({ length: 30 }, (_, i) => ({
+  date: new Date(Date.UTC(2026, 10, 4 + i)).toISOString().slice(0, 10),
+  accounts: i === 29 ? 3 : 0, projects: i === 28 ? 1 : 0, experiments: i === 27 ? 4 : 0,
+}));
 const report = { id: 'feedback-id', title: 'Feedback to resolve', category: 'functional', status: 'reported', severity: 'minor', description: 'Steps', attachments: [], comments: [], created_at: '2026-12-01', updated_at: '2026-12-01' } as const;
-function show(path = '/admin', lang: 'ko' | 'en' = 'en', app = false) {
+function show(path = '/admin?view=experiments', lang: 'ko' | 'en' = 'en', app = false) {
   return render(<MemoryRouter initialEntries={[path]}>{app ? <App /> : <Routes><Route path="/admin/*" element={<AdminConsole lang={lang} setLang={vi.fn()} onLogout={auth.logout} userLabel="Operator" />} /></Routes>}</MemoryRouter>);
 }
 beforeEach(() => {
   localStorage.clear();
   auth.user = { username: 'operator', account_id: 'operator-id', is_admin: true }; auth.logout.mockResolvedValue(undefined);
   vi.mocked(adminApi.projects).mockResolvedValue([project]); vi.mocked(adminApi.experiments).mockResolvedValue([experiment]);
+  vi.mocked(adminApi.overview).mockResolvedValue({ daily, accounts: 8, projects: 6, experiments: 5, running_experiments: 2, new_accounts: 3, new_projects: 1, new_experiments: 4 });
   vi.mocked(adminApi.accounts).mockResolvedValue([]);
   vi.mocked(adminApi.accountProjects).mockResolvedValue([]);
   vi.mocked(adminFeedbackApi.list).mockResolvedValue([report] as any); vi.mocked(adminFeedbackApi.get).mockResolvedValue(report as any);
@@ -32,7 +37,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
 
 it.each(['ko', 'en'] as const)('shows scoped operations lists with search and no raw IDs in %s', async lang => {
-  show('/admin', lang); await screen.findByText('Checkout experiment');
+  show('/admin?view=experiments', lang); await screen.findByText('Checkout experiment');
   expect(screen.getByText('Other project')).toBeInTheDocument(); expect(screen.queryByText('private-project-id')).not.toBeInTheDocument();
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'no match' } });
   expect(screen.queryByText('Checkout experiment')).not.toBeInTheDocument();
@@ -65,14 +70,14 @@ it('uses protected operations attachment URLs', async () => {
 it('blocks a non-admin direct URL before any operations API call', async () => {
   auth.user.is_admin = false; show('/admin', 'en', true);
   expect(await screen.findByRole('heading', { name: '관리자만 접근할 수 있습니다.' })).toBeInTheDocument();
-  expect(adminApi.projects).not.toHaveBeenCalled(); expect(projectApi.list).not.toHaveBeenCalled();
+  expect(adminApi.overview).not.toHaveBeenCalled(); expect(adminApi.projects).not.toHaveBeenCalled(); expect(projectApi.list).not.toHaveBeenCalled();
 });
 it('fails closed when the admin claim is missing', async () => {
   delete auth.user.is_admin; show('/admin/', 'en', true); await screen.findByRole('heading', { name: '관리자만 접근할 수 있습니다.' });
   expect(adminApi.projects).not.toHaveBeenCalled();
 });
 it('renders the operations route through App without mounting a project provider', async () => {
-  show('/admin/', 'en', true); await screen.findByText('Checkout experiment'); expect(projectApi.list).not.toHaveBeenCalled();
+  show('/admin/', 'en', true); await screen.findByRole('heading', { name: '운영 현황' }); expect(projectApi.list).not.toHaveBeenCalled();
 });
 it('keeps a Google admin in the normal project scope on the platform', async () => {
   vi.mocked(projectApi.list).mockResolvedValue([{ ...project, id: 'own', name: 'My own project' }]);
@@ -80,7 +85,7 @@ it('keeps a Google admin in the normal project scope on the platform', async () 
   expect(screen.queryByText('Other project')).not.toBeInTheDocument(); expect(adminApi.projects).not.toHaveBeenCalled();
 });
 it('routes accountless recovery operators into operations', async () => {
-  auth.user.account_id = null; show('/projects', 'en', true); await screen.findByText('Checkout experiment'); expect(projectApi.list).not.toHaveBeenCalled(); expect(screen.queryByRole('link', { name: /플랫폼으로 돌아가기/ })).not.toBeInTheDocument();
+  auth.user.account_id = null; show('/projects', 'en', true); await screen.findByRole('heading', { name: '운영 현황' }); expect(projectApi.list).not.toHaveBeenCalled(); expect(screen.queryByRole('link', { name: /플랫폼으로 돌아가기/ })).not.toBeInTheDocument();
 });
 it('keeps logout failure visible and allows retry', async () => {
   auth.logout.mockRejectedValueOnce(new Error('network')); show(); fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
@@ -96,7 +101,7 @@ const account = { id: 'account-owner-internal', display_name: 'Project owner', e
 it.each(['ko', 'en'] as const)('shows distinct project owners and experiment registered accounts in %s', async lang => {
   vi.mocked(adminApi.projects).mockResolvedValue([{ ...project, owner_account_id: account.id, owner_display_name: account.display_name, owner_email: account.email }]);
   vi.mocked(adminApi.experiments).mockResolvedValue([{ ...experiment, registrant_account_id: 'editor-id', registrant_display_name: 'Registered editor', registrant_email: 'editor@example.invalid' }]);
-  show('/admin', lang); await screen.findByRole('link', { name: 'Registered editor' });
+  show('/admin?view=experiments', lang); await screen.findByRole('link', { name: 'Registered editor' });
   expect(screen.getByText('editor@example.invalid')).toBeInTheDocument(); expect(screen.queryByText('Project owner')).not.toBeInTheDocument();
   expect(adminApi.accounts).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('link', { name: lang === 'ko' ? '프로젝트 (1)' : 'Projects (1)' }));
@@ -104,7 +109,7 @@ it.each(['ko', 'en'] as const)('shows distinct project owners and experiment reg
   expect(screen.getByText('owner@example.invalid')).toBeInTheDocument(); expect(screen.queryByText(account.id)).not.toBeInTheDocument();
 });
 it('shows explicit legacy identity fallbacks without internal UUIDs', async () => {
-  show('/admin'); await screen.findByText('No linked account');
+  show('/admin?view=experiments'); await screen.findByText('No linked account');
   fireEvent.click(screen.getByRole('link', { name: 'Projects (1)' })); expect(screen.getByText('No owner assigned')).toBeInTheDocument();
 });
 it('loads users only on demand and opens read-only project memberships', async () => {
@@ -142,4 +147,52 @@ it('never displays a late account response after navigating to another user', as
   await act(async () => { resolveFirst(account); });
   expect(screen.getByRole('heading', { name: 'Another user' })).toBeInTheDocument();
   expect(screen.queryByText('owner@example.invalid')).not.toBeInTheDocument();
+});
+
+it('loads only aggregate counts on the landing page and opens the running subset', async () => {
+  vi.mocked(adminApi.experiments).mockResolvedValue([experiment, { ...experiment, id: 'draft', name: 'Draft experiment', status: 'draft' }]);
+  show('/admin');
+  expect(screen.getByRole('status')).toBeInTheDocument();
+  expect(await screen.findByRole('link', { name: 'Registered users 8 New in the last 30 days · 3' })).toHaveAttribute('href', '/admin?view=accounts');
+  expect(screen.getByRole('link', { name: 'Total projects 6 New in the last 30 days · 1' })).toHaveAttribute('href', '/admin?view=projects');
+  expect(screen.getByRole('link', { name: 'Total experiments 5 New in the last 30 days · 4' })).toHaveAttribute('href', '/admin?view=experiments');
+  for (const list of [adminApi.accounts, adminApi.projects, adminApi.experiments, adminFeedbackApi.list]) expect(list).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('link', { name: 'Running experiments 2' }));
+  await screen.findByText(experiment.name);
+  expect(screen.getByRole('heading', { name: 'Running experiments' })).toBeInTheDocument();
+  expect(screen.getByText('Running 1')).toBeInTheDocument();
+  expect(screen.queryByText('Draft experiment')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('link', { name: 'View all experiments' }));
+  expect(await screen.findByText('Draft experiment')).toBeInTheDocument();
+});
+
+it.each(['/admin', '/admin?view=overview'])('distinguishes unavailable data from zero activity and retries at %s', async path => {
+  vi.mocked(adminApi.overview).mockRejectedValueOnce(new Error('private details')).mockResolvedValueOnce({
+    daily: daily.map(day => ({ ...day, accounts: 0, projects: 0, experiments: 0 })),
+    accounts: 0, projects: 0, experiments: 0, running_experiments: 0, new_accounts: 0, new_projects: 0, new_experiments: 0,
+  });
+  show(path, 'ko');
+  expect(await screen.findByRole('alert')).not.toHaveTextContent('private details');
+  expect(screen.queryByRole('link', { name: /가입자 수/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+  expect(await screen.findByRole('link', { name: '가입자 수 0 최근 30일 신규 · 0' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: '진행 중인 실험 0' })).toBeInTheDocument();
+});
+
+it('opens old workspace bookmarks on the overview and switches the daily count series', async () => {
+  show('/admin/workspace/project-settings?project=other');
+  await screen.findByRole('heading', { name: 'Daily growth' });
+  expect(screen.queryByRole('link', { name: /open operations workspace/i })).toBeNull();
+  fireEvent.click(screen.getByText('View daily counts'));
+  expect(screen.getByRole('table', { name: 'New users (KST)' })).toHaveTextContent('2026-12-033');
+  fireEvent.click(screen.getByRole('button', { name: 'New projects' }));
+  expect(screen.getByRole('button', { name: 'New projects' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('table', { name: 'New projects (KST)' })).toHaveTextContent('2026-12-021');
+  expect(adminApi.overview).toHaveBeenCalledTimes(1);
+});
+
+it.each(['/placements', '/example/demo', '/metrics/github'])('sends retired tool bookmarks directly to the dashboard at %s', async path => {
+  show(path, 'ko', true);
+  await screen.findByRole('heading', { name: '일별 신규 추이' });
+  expect(projectApi.list).not.toHaveBeenCalled();
 });

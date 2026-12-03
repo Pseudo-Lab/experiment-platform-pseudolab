@@ -1,9 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { projectApi, type Project } from '../services/api';
 
-import { operationsWorkspace } from '@/lib/operationsWorkspace';
 
-const STORAGE_KEY = operationsWorkspace ? 'operationsCurrentProjectId' : 'currentProjectId';
+const STORAGE_KEY = 'currentProjectId';
 
 interface ProjectContextValue {
   projects: Project[];
@@ -32,7 +31,7 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [currentProjectId, setCurrentProjectIdState] = useState<string | null>(
-    () => (operationsWorkspace ? new URLSearchParams(window.location.search).get('project') : null) || localStorage.getItem(STORAGE_KEY) || null,
+    () => localStorage.getItem(STORAGE_KEY) || null,
   );
   const currentProjectIdRef = useRef<string | null>(currentProjectId);
   const mountedRef = useRef(true);
@@ -62,9 +61,6 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
         currentProjectIdRef.current = null;
         setCurrentProjectIdState(null);
         localStorage.removeItem(STORAGE_KEY);
-      } else if (operationsWorkspace && activeId) {
-        // Persist a validated summary deep link as this workspace's selection.
-        localStorage.setItem(STORAGE_KEY, activeId);
       }
     } catch {
       if (!mountedRef.current || seq !== requestIdRef.current) return;

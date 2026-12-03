@@ -8,8 +8,6 @@ from app.db import d1
 
 async def enforce_sdk_scope(request: Request) -> None:
     path = request.url.path.removeprefix(settings.API_V1_STR).rstrip("/")
-    if path.startswith("/admin/workspace/"):
-        path = path.removeprefix("/admin/workspace")
     if path.startswith("/auth/") or path in {"/status", "/openapi.json"}:
         return
     api_key = request.headers.get("x-api-key")
